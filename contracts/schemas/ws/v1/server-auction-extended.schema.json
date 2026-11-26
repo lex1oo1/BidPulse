@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bidpulse.dev/schemas/ws/v1/server-auction-extended.schema.json",
+  "title": "Server Auction Extended Event v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "auction_id",
+    "trigger_bid_id",
+    "previous_ends_at",
+    "new_ends_at",
+    "extended_by_seconds",
+    "extension_count",
+    "max_extensions",
+    "version",
+    "server_time"
+  ],
+  "properties": {
+    "auction_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "trigger_bid_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "previous_ends_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "new_ends_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "extended_by_seconds": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "extension_count": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "max_extensions": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "server_time": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

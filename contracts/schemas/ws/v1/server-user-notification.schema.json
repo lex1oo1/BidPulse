@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bidpulse.dev/schemas/ws/v1/server-user-notification.schema.json",
+  "title": "Server User Notification Event v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "notification_id",
+    "type",
+    "auction_id",
+    "title",
+    "body",
+    "metadata",
+    "unread_count",
+    "read_at",
+    "created_at"
+  ],
+  "properties": {
+    "notification_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "OUTBID",
+        "AUCTION_WON",
+        "AUCTION_LOST",
+        "AUCTION_ENDING_SOON"
+      ]
+    },
+    "auction_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "body": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "escrow_released_cents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "new_price_cents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "final_price_cents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "seconds_remaining": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "unread_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "read_at": {
+      "type": ["string", "null"],
+      "format": "date-time"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}
