@@ -150,10 +150,11 @@ func main() {
 		Audits:         auditSvc,
 		DBPinger:       dbPinger,
 		RedisPinger:    redisPing,
-		BotFleetURL:    cfg.BotFleetURL,
-		BotFleetToken:  cfg.BotFleetToken,
-		AllowedOrigins: cfg.AllowedOrigins,
-		Logger:         logger,
+		BotFleetURL:         cfg.BotFleetURL,
+		BotFleetToken:       cfg.BotFleetToken,
+		AllowedOrigins:      cfg.AllowedOrigins,
+		InitialBalanceCents: cfg.InitialVirtualBalanceCents,
+		Logger:              logger,
 		Metrics:        metrics,
 	})
 	apiServer := &http.Server{

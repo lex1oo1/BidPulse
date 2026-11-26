@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"net"
 	"net/mail"
@@ -166,19 +167,22 @@ func (s *AuthService) VerifyWSTicket(ctx context.Context, ticket string) (securi
 	return s.wsTickets.Consume(ctx, ticket)
 }
 
+func (s *AuthService) DeriveSessionCSRF(sessionID uuid.UUID) string {
+	mac := security.HashToken("csrf:"+sessionID.String(), s.pepper)
+	return base64.RawURLEncoding.EncodeToString(mac)
+}
+
 func (s *AuthService) issueSession(ctx context.Context, user domain.User, ip net.IP, userAgent string) (AuthSessionResult, error) {
 	rawSession, err := security.GenerateOpaqueToken(32)
 	if err != nil {
 		return AuthSessionResult{}, err
 	}
-	rawCSRF, err := security.GenerateOpaqueToken(32)
-	if err != nil {
-		return AuthSessionResult{}, err
-	}
 
+	sessID := uuid.New()
+	rawCSRF := s.DeriveSessionCSRF(sessID)
 	expiresAt := time.Now().UTC().Add(s.sessionTTL)
 	sess := domain.UserSession{
-		ID:            uuid.New(),
+		ID:            sessID,
 		UserID:        user.ID,
 		TokenHash:     security.HashToken(rawSession, s.pepper),
 		CSRFTokenHash: security.HashToken(rawCSRF, s.pepper),

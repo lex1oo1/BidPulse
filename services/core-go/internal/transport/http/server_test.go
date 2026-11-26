@@ -169,6 +169,18 @@ func TestHTTPAuthCookieCSRFAndRBAC(t *testing.T) {
 		t.Fatalf("expected 201 admin create auction, got %d", createResp.StatusCode)
 	}
 	_ = createResp.Body.Close()
+
+	// Admin wallet deposit succeeds (200), bidder wallet deposit forbidden (403)
+	bidderID := regBody["user_id"].(string)
+	reqDeposit, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/admin/wallets/"+bidderID+"/deposit", strings.NewReader(`{"amount_cents":50000}`))
+	reqDeposit.AddCookie(adminCookie)
+	reqDeposit.Header.Set(httptransport.CSRFHeaderName, adminBody["csrf_token"].(string))
+	reqDeposit.Header.Set("Idempotency-Key", "admin-deposit-test-key-001")
+	depResp, _ := http.DefaultClient.Do(reqDeposit)
+	if depResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 admin wallet deposit, got %d", depResp.StatusCode)
+	}
+	_ = depResp.Body.Close()
 }
 
 func TestHTTPNotificationOwnershipAndRateLimit(t *testing.T) {

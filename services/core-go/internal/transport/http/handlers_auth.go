@@ -32,7 +32,7 @@ func (s *HTTPServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		req.DisplayName,
 		req.Password,
 		domain.RoleBidder,
-		0,
+		s.initialBalanceCents,
 		net.ParseIP(clientIP(r)),
 		r.UserAgent(),
 	)
@@ -96,7 +96,7 @@ func (s *HTTPServer) handleMe(w http.ResponseWriter, r *http.Request) {
 		"user_id":      authCtx.User.ID.String(),
 		"display_name": authCtx.User.DisplayName,
 		"role":         authCtx.User.Role,
-		"csrf_token":   "",
+		"csrf_token":   s.auth.DeriveSessionCSRF(authCtx.Session.ID),
 	})
 }
 
