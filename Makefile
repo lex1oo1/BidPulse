@@ -1,4 +1,4 @@
-.PHONY: help check-isolation contracts-lint contracts-gen infra-up infra-down migrate-up migrate-down test lint verify-level1
+.PHONY: help check-isolation contracts-lint contracts-gen proto infra-up infra-down migrate migrate-up migrate-down test test-all lint up down verify-level1
 
 SHELL := /usr/bin/env bash
 COMPOSE_INFRA := infra/docker/docker-compose.infra.yml
@@ -15,22 +15,39 @@ contracts-lint: ## Validate Protobuf, WebSocket JSON Schemas, and OpenAPI v1
 	else \
 		echo "buf not installed; running structural proto validation via python3"; \
 	fi
-	@python3 -c 'import json, glob, pathlib; \
+	@python3 -c 'import json, glob; \
 		schemas = sorted(glob.glob("contracts/schemas/ws/v1/*.json")); \
 		assert len(schemas) >= 8, f"Expected >=8 WS schemas, found {len(schemas)}"; \
 		[json.load(open(p)) for p in schemas]; \
 		print(f"Validated {len(schemas)} WebSocket JSON schemas.")'
 
-contracts-gen: ## Generate gRPC/Protobuf code from contracts/proto
-	@command -v buf >/dev/null 2>&1 || { echo "Error: buf CLI is required for contracts-gen"; exit 1; }
+contracts-gen: ## Generate Go and Elixir stubs from contracts/proto
+	@command -v buf >/dev/null 2>&1 || { echo "Error: buf CLI is required"; exit 1; }
 	@cd contracts && buf generate
+	@if command -v protoc >/dev/null 2>&1 && command -v protoc-gen-elixir >/dev/null 2>&1; then \
+		mkdir -p contracts/gen/elixir/lib; \
+		protoc -I contracts/proto -I "$$HOME/.local/protoc/include" \
+			--elixir_out=plugins=grpc:contracts/gen/elixir/lib \
+			contracts/proto/bidpulse/v1/*.proto; \
+	fi
 
-infra-up: ## Start local backing infrastructure (Postgres, Redis, Mailpit, Prometheus)
+proto: contracts-lint contracts-gen ## Lint and regenerate all Go and Elixir Protobuf bindings
+
+infra-up: ## Start local backing infrastructure only (Postgres, Redis, Mailpit, Prometheus)
 	@test -f infra/.env || { echo "Error: create infra/.env from infra/.env.example first"; exit 1; }
 	@docker compose --env-file infra/.env -f $(COMPOSE_INFRA) up -d
 
 infra-down: ## Stop local backing infrastructure
 	@docker compose -f $(COMPOSE_INFRA) down
+
+up: ## Build and start the entire BidPulse stack with Docker Compose
+	@test -f .env || { echo "Error: create .env from .env.example first"; exit 1; }
+	@docker compose --env-file .env up --build -d
+
+down: ## Stop the entire BidPulse Docker Compose stack
+	@docker compose down
+
+migrate: migrate-up ## Apply PostgreSQL migrations (alias for migrate-up)
 
 migrate-up: ## Apply PostgreSQL up migrations in numerical order
 	@test -n "$${DATABASE_URL:-}" || { echo "Error: DATABASE_URL must be set"; exit 1; }
@@ -52,18 +69,21 @@ migrate-down: ## Roll back the latest PostgreSQL migration (or all with MIGRATE_
 		psql "$$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$$latest"; \
 	fi
 
-test: check-isolation ## Run tests across all initialized services
-	@echo "Running service test suites (services initialized in Levels 2-5)..."
-	@if [ -f services/core-go/go.mod ]; then (cd services/core-go && go test -race ./...); fi
-	@if [ -f services/realtime-elixir/mix.exs ]; then (cd services/realtime-elixir && mix test); fi
-	@if [ -f services/bot-fleet/go.mod ]; then (cd services/bot-fleet && go test -race ./...); fi
-	@if [ -f apps/web/package.json ]; then (cd apps/web && npm test); fi
+test: test-all ## Run all service test suites
 
-lint: check-isolation contracts-lint ## Run linters across all initialized services
-	@if [ -f services/core-go/go.mod ]; then (cd services/core-go && go vet ./...); fi
-	@if [ -f services/realtime-elixir/mix.exs ]; then (cd services/realtime-elixir && mix format --check-formatted); fi
-	@if [ -f services/bot-fleet/go.mod ]; then (cd services/bot-fleet && go vet ./...); fi
-	@if [ -f apps/web/package.json ]; then (cd apps/web && npm run lint); fi
+test-all: check-isolation ## Run tests across all isolated services (Go -race, ExUnit, Vitest)
+	@(cd services/core-go && go test -race -count=1 ./...)
+	@(cd services/realtime-elixir && mix test)
+	@(cd services/bot-fleet && go test -race -count=1 ./...)
+	@(cd apps/web && npm run typecheck && npm test && npm run build)
+
+lint: check-isolation contracts-lint ## Run linters, formatters, and isolation checks across all services
+	@(cd contracts/gen/go && go build ./...)
+	@(cd contracts/gen/elixir && mix compile --warnings-as-errors)
+	@(cd services/core-go && go vet ./...)
+	@(cd services/realtime-elixir && mix format --check-formatted && mix compile --warnings-as-errors && mix credo --strict)
+	@(cd services/bot-fleet && go vet ./...)
+	@(cd apps/web && npm run lint)
 
 verify-level1: check-isolation contracts-lint ## Verify Level 1 deliverables
 	@test -L .cursorrules && test -L CLAUDE.md
