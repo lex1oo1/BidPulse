@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bidpulse.dev/schemas/ws/v1/server-auction-settled.schema.json",
+  "title": "Server Auction Settled Event v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "auction_id",
+    "status",
+    "winner_id",
+    "winner_display_name",
+    "final_price_cents",
+    "total_bids",
+    "settled_at",
+    "version"
+  ],
+  "properties": {
+    "auction_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "SETTLED",
+        "NO_BIDS",
+        "CANCELLED"
+      ]
+    },
+    "winner_id": {
+      "type": ["string", "null"],
+      "format": "uuid"
+    },
+    "winner_display_name": {
+      "type": ["string", "null"],
+      "maxLength": 80
+    },
+    "final_price_cents": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "total_bids": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "settled_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}

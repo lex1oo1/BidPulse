@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bidpulse.dev/schemas/ws/v1/server-bid-rejected.schema.json",
+  "title": "Server Bid Rejected Event v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "auction_id",
+    "idempotency_key",
+    "reason",
+    "message",
+    "min_next_bid_cents",
+    "current_price_cents",
+    "server_time"
+  ],
+  "properties": {
+    "auction_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 128
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "AUCTION_NOT_FOUND",
+        "AUCTION_NOT_ACTIVE",
+        "AUCTION_ENDED",
+        "BID_TOO_LOW",
+        "INSUFFICIENT_FUNDS",
+        "SELLER_CANNOT_BID",
+        "ALREADY_HIGHEST_BIDDER",
+        "IDEMPOTENCY_CONFLICT",
+        "RATE_LIMITED"
+      ]
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "min_next_bid_cents": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "current_price_cents": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "server_time": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}
