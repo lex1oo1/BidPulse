@@ -372,6 +372,39 @@ paths:
         "403":
           $ref: "#/components/responses/ErrorResponse"
 
+  /api/v1/admin/wallets/{userId}/deposit:
+    post:
+      summary: Credit available funds to a user or bot wallet (admin role required)
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [amount_cents]
+              properties:
+                amount_cents:
+                  type: integer
+                  minimum: 1
+      responses:
+        "200":
+          description: Wallet credited
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Wallet"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+
   /api/v1/admin/demo/start:
     post:
       summary: Start Demo Mode bot fleet simulation (admin role required)
