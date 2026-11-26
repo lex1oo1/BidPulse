@@ -1,0 +1,222 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/bidpulse/bidpulse/services/core-go/internal/config"
+	"github.com/bidpulse/bidpulse/services/core-go/internal/observability"
+	"github.com/bidpulse/bidpulse/services/core-go/internal/repository"
+	"github.com/bidpulse/bidpulse/services/core-go/internal/repository/memory"
+	"github.com/bidpulse/bidpulse/services/core-go/internal/repository/postgres"
+	"github.com/bidpulse/bidpulse/services/core-go/internal/security"
+	"github.com/bidpulse/bidpulse/services/core-go/internal/service"
+	grpctransport "github.com/bidpulse/bidpulse/services/core-go/internal/transport/grpc"
+	httptransport "github.com/bidpulse/bidpulse/services/core-go/internal/transport/http"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/redis/go-redis/v9"
+)
+
+type redisPinger struct {
+	client *redis.Client
+}
+
+func (p *redisPinger) Ping(ctx context.Context) error {
+	return p.client.Ping(ctx).Err()
+}
+
+func main() {
+	logger := observability.NewLogger(os.Stdout, slog.LevelInfo)
+	cfg, err := config.Load(logger)
+	if err != nil {
+		logger.Error("failed to load configuration", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+
+	metrics := observability.NewMetrics()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	var (
+		pool        *pgxpool.Pool
+		userRepo    repository.UserRepository
+		walletRepo  repository.WalletRepository
+		auctionRepo repository.AuctionRepository
+		biddingEng  repository.BiddingEngine
+		notifRepo   repository.NotificationRepository
+		outboxRepo  repository.OutboxRepository
+		auditRepo   repository.AuditRepository
+		dbPinger    repository.Pinger
+	)
+
+	if cfg.DatabaseURL != "" {
+		pool, err = postgres.NewPool(ctx, cfg.DatabaseURL)
+		if err != nil {
+			logger.Error("failed to connect to PostgreSQL", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+		defer pool.Close()
+
+		pgStore := postgres.NewStore(pool)
+		userRepo = pgStore
+		walletRepo = pgStore
+		auctionRepo = pgStore
+		biddingEng = pgStore
+		notifRepo = pgStore
+		outboxRepo = pgStore
+		auditRepo = pgStore
+		dbPinger = pgStore
+		logger.Info("connected to PostgreSQL primary store")
+	} else {
+		logger.Warn("DATABASE_URL not set in non-production mode; using in-memory store")
+		memStore := memory.NewStore()
+		userRepo = memStore
+		walletRepo = memStore
+		auctionRepo = memStore
+		biddingEng = memStore
+		notifRepo = memStore
+		outboxRepo = memStore
+		auditRepo = memStore
+		dbPinger = memStore
+	}
+
+	var (
+		redisClient *redis.Client
+		wsStore     security.WSTicketStore
+		publisher   service.PubSubPublisher
+		redisPing   repository.Pinger
+	)
+	if cfg.RedisAddr != "" {
+		redisClient = redis.NewClient(&redis.Options{
+			Addr:     cfg.RedisAddr,
+			Password: cfg.RedisPassword,
+		})
+		if err := redisClient.Ping(ctx).Err(); err != nil {
+			logger.Error("failed to connect to Redis", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+		defer func() { _ = redisClient.Close() }()
+		wsStore = security.NewRedisWSTicketStore(redisClient)
+		publisher = service.NewRedisPublisher(redisClient)
+		redisPing = &redisPinger{client: redisClient}
+		logger.Info("connected to Redis", slog.String("addr", cfg.RedisAddr))
+	} else {
+		wsStore = security.NewMemoryWSTicketStore()
+	}
+
+	authSvc := service.NewAuthService(userRepo, wsStore, cfg.SessionHashPepper, cfg.SessionTTL, cfg.WSTicketTTL)
+	auctionSvc := service.NewAuctionService(auctionRepo, biddingEng, metrics)
+	walletSvc := service.NewWalletService(walletRepo)
+	notifSvc := service.NewNotificationService(notifRepo, cfg.WebhookEncryptionKey)
+	auditSvc := service.NewAuditService(auditRepo)
+
+	emailSender := &service.SMTPEmailSender{
+		Addr: fmt.Sprintf("%s:%d", cfg.SMTPHost, cfg.SMTPPort),
+		From: cfg.SMTPFrom,
+	}
+	relay := service.NewOutboxRelay(
+		outboxRepo,
+		pool,
+		publisher,
+		emailSender,
+		cfg.WebhookEncryptionKey,
+		cfg.AppEnv != "production",
+		logger,
+		metrics,
+	)
+
+	grpcHandler := grpctransport.NewServer(auctionSvc, authSvc, logger, metrics)
+	grpcServer := grpctransport.NewGRPCServer(grpcHandler)
+	grpcListener, err := net.Listen("tcp", cfg.GRPCAddr)
+	if err != nil {
+		logger.Error("failed to bind gRPC listener", slog.String("addr", cfg.GRPCAddr), slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+
+	httpSrv := httptransport.NewHTTPServer(httptransport.ServerDeps{
+		Auth:           authSvc,
+		Auctions:       auctionSvc,
+		Wallets:        walletSvc,
+		Notifications:  notifSvc,
+		Audits:         auditSvc,
+		DBPinger:       dbPinger,
+		RedisPinger:    redisPing,
+		BotFleetURL:    cfg.BotFleetURL,
+		BotFleetToken:  cfg.BotFleetToken,
+		AllowedOrigins: cfg.AllowedOrigins,
+		Logger:         logger,
+		Metrics:        metrics,
+	})
+	apiServer := &http.Server{
+		Addr:              cfg.HTTPAddr,
+		Handler:           httpSrv.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	metricsMux := http.NewServeMux()
+	metricsMux.Handle("GET /metrics", promhttp.HandlerFor(metrics.Registry, promhttp.HandlerOpts{}))
+	metricsServer := &http.Server{
+		Addr:              cfg.MetricsAddr,
+		Handler:           metricsMux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	errCh := make(chan error, 3)
+	go relay.Run(ctx)
+	go func() {
+		logger.Info("starting gRPC server", slog.String("addr", cfg.GRPCAddr))
+		if err := grpcServer.Serve(grpcListener); err != nil {
+			errCh <- err
+		}
+	}()
+	go func() {
+		logger.Info("starting HTTP API server", slog.String("addr", cfg.HTTPAddr))
+		if err := apiServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+	}()
+	go func() {
+		logger.Info("starting Prometheus metrics server", slog.String("addr", cfg.MetricsAddr))
+		if err := metricsServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+	}()
+
+	select {
+	case <-ctx.Done():
+		logger.Info("shutdown signal received")
+	case srvErr := <-errCh:
+		logger.Error("server error triggering shutdown", slog.String("error", srvErr.Error()))
+		stop()
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer cancel()
+
+	grpcDone := make(chan struct{})
+	go func() {
+		grpcServer.GracefulStop()
+		close(grpcDone)
+	}()
+	select {
+	case <-grpcDone:
+	case <-shutdownCtx.Done():
+		grpcServer.Stop()
+	}
+
+	_ = apiServer.Shutdown(shutdownCtx)
+	_ = metricsServer.Shutdown(shutdownCtx)
+	logger.Info("core-go shutdown complete")
+}
