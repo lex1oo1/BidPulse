@@ -1,0 +1,49 @@
+import Config
+
+if config_env() == :prod do
+  secret_key_base =
+    System.get_env("SECRET_KEY_BASE") ||
+      raise """
+      environment variable SECRET_KEY_BASE is missing.
+      Generate one with `mix phx.gen.secret`.
+      """
+
+  if byte_size(secret_key_base) < 64 do
+    raise "SECRET_KEY_BASE must be at least 64 bytes in production"
+  end
+
+  http_port = String.to_integer(System.get_env("HTTP_PORT") || "4000")
+  http_host = System.get_env("HTTP_HOST") || "127.0.0.1"
+
+  ip_tuple =
+    http_host
+    |> String.to_charlist()
+    |> :inet.parse_address()
+    |> case do
+      {:ok, addr} -> addr
+      _ -> raise "Invalid HTTP_HOST #{inspect(http_host)}"
+    end
+
+  allowed_origins =
+    case System.get_env("ALLOWED_ORIGINS") do
+      nil -> []
+      "" -> []
+      raw -> raw |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+    end
+
+  config :realtime_elixir, RealtimeElixirWeb.Endpoint,
+    http: [ip: ip_tuple, port: http_port],
+    server: true,
+    check_origin: if(allowed_origins == [], do: false, else: allowed_origins),
+    secret_key_base: secret_key_base
+
+  config :realtime_elixir,
+    core_client: RealtimeElixir.CoreClient.GRPCClient,
+    core_grpc_addr: System.get_env("CORE_GRPC_ADDR") || "127.0.0.1:9090",
+    start_grpc_client: true,
+    start_redis_subscriber: true,
+    start_boot_loader: true,
+    redis_host: System.get_env("REDIS_HOST") || "127.0.0.1",
+    redis_port: String.to_integer(System.get_env("REDIS_PORT") || "6379"),
+    redis_password: System.get_env("REDIS_PASSWORD")
+end
