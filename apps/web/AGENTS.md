@@ -1,31 +1,31 @@
 # `apps/web/` — Agent Governance & Frontend/BFF Architecture
 
 ## Role & Ownership
-`apps/web` is the **Next.js / TypeScript web application and Backend-for-Frontend (BFF)** for BidPulse.
+`apps/web` is the isolated **Next.js 15 / React 19 / TypeScript** web application and Backend-for-Frontend (BFF) for BidPulse.
 
-### Owned Domains
-1. **BFF Layer (`/api/bff/*`):** Proxies authenticated browser requests to `core-go` over internal service URLs, sets/forwards hardened `__Host-bidpulse_session` cookies and CSRF tokens, exchanges single-use WebSocket tickets (`POST /api/v1/auth/ws-ticket`) without persisting credentials in browser storage, and sets `Cache-Control: no-store` on private responses.
-2. **Bidder Experience:**
-   - Auction Lobby (`lobby:auctions` live updates, filtering, status badges).
-   - Live Auction Room (`auction:<id>`): server-synced countdown timer, real-time bid ladder, Presence viewer count, anti-sniping extension indicator, and idempotent bid submission.
-   - Wallet & Escrow View: available vs. locked escrow balance and double-entry ledger history.
-3. **Notifications Subsystem:**
-   - Dedicated `user:<user_id>` Phoenix Channel subscription receiving real-time `OUTBID` (with released escrow amount), `AUCTION_WON`, `AUCTION_LOST`, and `AUCTION_ENDING_SOON` events.
-   - Real-time toast stack + persistent Notification Center (bell icon with live unread counter, mark-single-read, mark-all-read, and email/webhook preferences).
-4. **Admin Panel:** Role-gated (`role === 'admin'`) auction creation/cancellation, audit log viewer, live platform telemetry links, and Demo Mode controls (start/stop/inspect `bot-fleet`).
+### Directory & Component Structure
+- `src/middleware.ts` — Per-request CSP nonce generation (`default-src 'self'; script-src 'self' 'nonce-...'`, zero `unsafe-inline` / `unsafe-eval`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`.
+- `src/app/api/bff/[...path]/route.ts` & `src/lib/bff.ts` — Allow-listed same-origin BFF proxy forwarding `/api/bff/{auth,auctions,wallet,notifications,admin}/*` to `CORE_API_URL`, rejecting path traversal and enforcing `Cache-Control: no-store`.
+- `src/app/api/health/route.ts` — Container health endpoint (`GET /api/health`).
+- `src/lib/contracts.ts` — Strict TypeScript interfaces mirroring `contracts/schemas/ws/v1/` and `contracts/openapi/v1/api.yaml`, plus `formatMoney`, `maskEmail`, `computeRemainingMs`, and `formatCountdown`.
+- `src/lib/api-client.ts` — Same-origin BFF fetch client carrying in-memory `X-CSRF-Token` on state-changing calls.
+- `src/lib/phoenix-socket.ts` — Zero-dependency Phoenix v2 JSON Wire Protocol client authenticating via `POST /api/bff/auth/ws-ticket`.
+- `src/context/AuthContext.tsx` & `src/context/NotificationContext.tsx` — In-memory session/CSRF state, `user:<user_id>` real-time notification subscription, unread counter, and toast stack.
+- `src/components/` & `src/app/` — `AuctionLobby` (`/`), `AuctionRoom` (`/auctions/[id]`), `NotificationCenter`, `ToastStack`, `WalletPage` (`/wallet`), `LoginPage` (`/login`), and role-gated `AdminPanel` (`/admin`, including Demo Mode controls).
 
 ## Security & Frontend Invariants (Mandatory)
-- **Zero Browser Token Storage:** NEVER store session tokens, JWTs, or WS tickets in `localStorage` or `sessionStorage`. Auth relies strictly on `HttpOnly`, `Secure`, `SameSite=Lax` (`__Host-`) cookies + CSRF header validation on state-changing calls. On logout, clear all in-memory React/store state and perform a hard navigation to `/login`.
-- **XSS Prevention:** Rely exclusively on React JSX auto-escaping. NEVER use `dangerouslySetInnerHTML`, `innerHTML`, `outerHTML`, `document.write`, or `insertAdjacentHTML`. If rich-text rendering is ever introduced, sanitize with `DOMPurify` first.
-- **CSP & Security Headers:** Configure strict `Content-Security-Policy` (no `unsafe-inline` or `unsafe-eval`), `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, and restrictive `Permissions-Policy`.
-- **PII & Debug Hygiene:** Mask emails/sensitive fields in shared UI views; NEVER `console.log`, `console.warn`, or `console.error` full user profile objects, tokens, or stack traces.
-- **Non-Blocking UI:** NEVER use native `alert()`, `confirm()`, or `prompt()`; use accessible React modal/dialog components.
+- **Zero Browser Token Storage:** NEVER store session tokens, JWTs, CSRF tokens, or WS tickets in `localStorage` or `sessionStorage`. On logout, clear in-memory React state, disconnect WebSockets, and trigger a full redirect (`window.location.href = "/login"`).
+- **XSS Prevention:** Rely exclusively on React JSX auto-escaping. NEVER use `dangerouslySetInnerHTML`, `innerHTML`, `outerHTML`, `document.write`, or inline `<style>`/`style={{...}}`.
+- **Non-Blocking UI:** NEVER use native `alert()`, `confirm()`, or `prompt()`; use accessible React modals (`AdminPanel` cancel dialog).
+- **PII & Debug Hygiene:** Mask emails in shared UI (`maskEmail`); NEVER `console.log`, `console.warn`, or `console.error` user objects or tokens.
 
-## Local Commands (Active from Level 5+)
-- `npm run lint`
-- `npm run typecheck`
-- `npm test`
-- `npm run build`
+## Build, Lint & Test Commands
+- **Install:** `cd apps/web && npm ci`
+- **Typecheck:** `cd apps/web && npm run typecheck`
+- **Lint:** `cd apps/web && npm run lint`
+- **Tests:** `cd apps/web && npm test`
+- **Production Build:** `cd apps/web && npm run build`
+- **Docker Build (repo root context):** `docker build -f apps/web/Dockerfile -t bidpulse/web:local .`
 
 ## Forbidden Boundaries
 - **DO NOT** import Go or Elixir source files or connect to PostgreSQL, Redis, or gRPC directly.
