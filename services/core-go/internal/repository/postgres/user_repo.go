@@ -83,7 +83,7 @@ func (s *Store) GetByEmail(ctx context.Context, email string) (domain.User, erro
 	return u, nil
 }
 
-func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (domain.User, error) {
+func (s *Store) GetUserByID(ctx context.Context, id uuid.UUID) (domain.User, error) {
 	const query = `
 		SELECT id, email::text, display_name, password_hash, role, is_active, created_at, updated_at, deleted_at
 		FROM users

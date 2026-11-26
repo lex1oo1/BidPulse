@@ -56,7 +56,7 @@ func (s *AuctionService) GetAuctionState(ctx context.Context, auctionID uuid.UUI
 	if auctionID == uuid.Nil {
 		return domain.Auction{}, fmt.Errorf("%w: auction_id is required", domain.ErrInvalidInput)
 	}
-	return s.auctions.GetByID(ctx, auctionID)
+	return s.auctions.GetAuctionByID(ctx, auctionID)
 }
 
 func (s *AuctionService) ListAuctions(ctx context.Context, statusFilter *domain.AuctionStatus, limit int) ([]domain.Auction, error) {

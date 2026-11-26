@@ -11,7 +11,7 @@ import (
 type UserRepository interface {
 	CreateWithWallet(ctx context.Context, user domain.User, currency string, initialAvailableCents int64) (domain.User, error)
 	GetByEmail(ctx context.Context, email string) (domain.User, error)
-	GetByID(ctx context.Context, id uuid.UUID) (domain.User, error)
+	GetUserByID(ctx context.Context, id uuid.UUID) (domain.User, error)
 	CreateSession(ctx context.Context, session domain.UserSession) error
 	GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (domain.UserSession, domain.User, error)
 	RevokeAllUserSessions(ctx context.Context, userID uuid.UUID) error
@@ -25,7 +25,7 @@ type WalletRepository interface {
 
 type AuctionRepository interface {
 	Create(ctx context.Context, input domain.CreateAuctionInput) (domain.Auction, error)
-	GetByID(ctx context.Context, auctionID uuid.UUID) (domain.Auction, error)
+	GetAuctionByID(ctx context.Context, auctionID uuid.UUID) (domain.Auction, error)
 	List(ctx context.Context, statusFilter *domain.AuctionStatus, limit int) ([]domain.Auction, error)
 	ListActive(ctx context.Context, limit int) ([]domain.Auction, error)
 	ListBids(ctx context.Context, auctionID uuid.UUID, limit int) ([]domain.Bid, error)

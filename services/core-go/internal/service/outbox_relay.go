@@ -104,6 +104,12 @@ func NewOutboxRelay(
 	}
 }
 
+func (r *OutboxRelay) SetHTTPClient(client *http.Client) {
+	if client != nil {
+		r.httpClient = client
+	}
+}
+
 func (r *OutboxRelay) Run(ctx context.Context) {
 	wakeupCh := make(chan struct{}, 1)
 	if r.pool != nil {

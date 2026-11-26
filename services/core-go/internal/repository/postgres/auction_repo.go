@@ -109,7 +109,7 @@ func (s *Store) Create(ctx context.Context, input domain.CreateAuctionInput) (do
 	return created, nil
 }
 
-func (s *Store) GetByID(ctx context.Context, auctionID uuid.UUID) (domain.Auction, error) {
+func (s *Store) GetAuctionByID(ctx context.Context, auctionID uuid.UUID) (domain.Auction, error) {
 	const query = `
 		SELECT a.id, a.seller_id, a.title, a.description, a.currency, a.starting_price_cents, a.min_increment_cents,
 		       a.reserve_price_cents, a.current_price_cents, a.current_high_bid_id, a.current_high_bidder_id,

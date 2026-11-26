@@ -136,7 +136,7 @@ func (s *Store) GetByEmail(_ context.Context, email string) (domain.User, error)
 	return u, nil
 }
 
-func (s *Store) GetByID(_ context.Context, id uuid.UUID) (domain.User, error) {
+func (s *Store) GetUserByID(_ context.Context, id uuid.UUID) (domain.User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	u, ok := s.usersByID[id]
@@ -310,7 +310,7 @@ func (s *Store) Create(_ context.Context, input domain.CreateAuctionInput) (doma
 	return a, nil
 }
 
-func (s *Store) GetByID(_ context.Context, auctionID uuid.UUID) (domain.Auction, error) {
+func (s *Store) GetAuctionByID(_ context.Context, auctionID uuid.UUID) (domain.Auction, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a, ok := s.auctions[auctionID]
@@ -508,7 +508,7 @@ func (s *Store) PlaceBidTx(_ context.Context, input domain.PlaceBidInput) (domai
 	a.UpdatedAt = now
 	s.auctions[a.ID] = a
 
-	nextMin = input.AmountCents + a.MinIncrementCents
+	nextMin := input.AmountCents + a.MinIncrementCents
 	bidPayload, _ := json.Marshal(map[string]any{
 		"auction_id":          a.ID.String(),
 		"bid_id":              bidID.String(),
@@ -1196,4 +1196,24 @@ func (s *Store) saveIdempotency(scope string, actorID uuid.UUID, key string, req
 		status:      "COMPLETED",
 		payload:     raw,
 	}
+}
+
+func (s *Store) appendAudit(actorID *uuid.UUID, actorRole, action, resourceType string, resourceID *uuid.UUID, metadata map[string]any, requestID, ipAddress string) {
+	metaBytes, _ := json.Marshal(metadata)
+	if len(metaBytes) == 0 {
+		metaBytes = []byte(`{}`)
+	}
+	s.auditLogs = append(s.auditLogs, domain.AuditLog{
+		ID:           s.nextAuditID,
+		ActorID:      actorID,
+		ActorRole:    actorRole,
+		Action:       action,
+		ResourceType: resourceType,
+		ResourceID:   resourceID,
+		Metadata:     metaBytes,
+		RequestID:    requestID,
+		IPAddress:    ipAddress,
+		CreatedAt:    s.nowUTC(),
+	})
+	s.nextAuditID++
 }
