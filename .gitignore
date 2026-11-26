@@ -1,0 +1,51 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+
+# Environment & Local Secrets (NEVER commit secrets)
+.env
+.env.*
+!.env.example
+*.local
+*.pem
+*.key
+jwt_secret.txt
+
+# Go
+/services/core-go/bin/
+/services/bot-fleet/bin/
+*.exe
+*.test
+*.out
+coverage.txt
+coverage.html
+
+# Elixir / Mix
+/services/realtime-elixir/_build/
+/services/realtime-elixir/deps/
+/services/realtime-elixir/.elixir_ls/
+/services/realtime-elixir/erl_crash.dump
+*.beam
+*.ez
+
+# Node / Next.js / Web
+/apps/web/node_modules/
+/apps/web/.next/
+/apps/web/out/
+/apps/web/dist/
+/apps/web/coverage/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Infra / Logs / Temporary
+/infra/docker/data/
+*.log
+/tmp/

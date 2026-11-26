@@ -1,0 +1,14 @@
+## Git Workflow & Commit Hygiene (GitFlow)
+- **Branching Strategy (Strict GitFlow):**
+  - `main` — production-ready releases only (never commit directly).
+  - `develop` — integration branch for completed levels/features.
+  - `feature/<scope>-<short-name>` — branch off `develop` for every distinct task/module (e.g., `feature/core-go-bidding-engine`, `feature/elixir-auction-genserver`, `feature/web-admin-panel`).
+  - Merge completed feature branches back into `develop` via `--no-ff` only after all tests and linters pass.
+- **Atomic Commits (Conventional Commits):**
+  - Every commit must represent one logical, self-contained, compilable change (e.g., schema migration, domain model, gRPC handler, unit tests — as separate commits).
+  - Never bundle unrelated services or multiple features into a single commit.
+  - Format: `<type>(<scope>): <concise description>`
+    - Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `ci`
+    - Scopes: `contracts`, `core-go`, `realtime-elixir`, `bot-fleet`, `web`, `infra`
+    - Example: `feat(core-go): implement atomic bid placement with row-level lock`
+- **Pre-Commit Verification:** Before committing, always run the affected service's linter and tests (`go test -race ./...`, `mix test`, etc.). Never commit broken code.
