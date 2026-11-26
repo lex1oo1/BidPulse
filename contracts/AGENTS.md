@@ -26,5 +26,5 @@
 ## Local Verification Commands
 - `buf lint` (from `contracts/`) — Validate Protobuf style and package rules.
 - `buf breaking --against '.git#branch=develop,subdir=contracts'` — Ensure backward compatibility against `develop`.
-- `buf generate` — Regenerate Go and Elixir stubs into `gen/`.
+- `buf generate` — Regenerate Go stubs into `gen/go/` (Elixir `gen/elixir/` bindings are generated via local `protoc-gen-elixir` in Level 3).
 - `make contracts-lint` (from repo root) — Validate Protobuf, JSON Schemas, and OpenAPI syntax.

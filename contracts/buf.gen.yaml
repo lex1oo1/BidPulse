@@ -11,6 +11,3 @@ plugins:
   - remote: buf.build/grpc/go:v1.5.1
     out: gen/go
     opt: paths=source_relative
-  - remote: buf.build/community/elixir-protobuf:v0.12.0
-    out: gen/elixir
-    opt: plugins=grpc
