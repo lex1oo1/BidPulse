@@ -1,0 +1,813 @@
+openapi: 3.1.0
+info:
+  title: BidPulse Core REST API
+  version: 1.0.0
+  description: >
+    Authoritative HTTP API for authentication, wallets/escrow, auctions,
+    notifications, admin controls, and observability.
+servers:
+  - url: http://127.0.0.1:8080
+    description: Local core-go REST endpoint
+security:
+  - cookieAuth: []
+    csrfHeader: []
+paths:
+  /healthz:
+    get:
+      summary: Process liveness probe
+      security: []
+      responses:
+        "200":
+          description: Process alive
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+  /readyz:
+    get:
+      summary: Dependency readiness probe (PostgreSQL + Redis)
+      security: []
+      responses:
+        "200":
+          description: Service ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+        "503":
+          description: Dependency unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+
+  /api/v1/auth/register:
+    post:
+      summary: Register a new bidder account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: Account created and session cookie issued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthUserResponse"
+        "400":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/v1/auth/login:
+    post:
+      summary: Authenticate user and issue __Host- session cookie + CSRF token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthUserResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/v1/auth/logout:
+    post:
+      summary: Revoke all active sessions for current user and clear cookie
+      responses:
+        "204":
+          description: Logged out
+
+  /api/v1/auth/me:
+    get:
+      summary: Return current authenticated user profile and CSRF token
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Current user profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthUserResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/v1/auth/ws-ticket:
+    post:
+      summary: Issue short-lived single-use WebSocket ticket
+      responses:
+        "201":
+          description: Single-use WS ticket issued
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [ticket, expires_at]
+                properties:
+                  ticket:
+                    type: string
+                  expires_at:
+                    type: string
+                    format: date-time
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/v1/auctions:
+    get:
+      summary: List auctions
+      security: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [SCHEDULED, ACTIVE, SETTLED, NO_BIDS, CANCELLED]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: Auction list
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [auctions, server_time]
+                properties:
+                  auctions:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Auction"
+                  server_time:
+                    type: string
+                    format: date-time
+
+  /api/v1/auctions/{auctionId}:
+    get:
+      summary: Get single auction detail
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/AuctionId"
+      responses:
+        "200":
+          description: Auction detail
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Auction"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/v1/auctions/{auctionId}/bids:
+    get:
+      summary: Get bid history for an auction
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/AuctionId"
+      responses:
+        "200":
+          description: Bid history
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [bids]
+                properties:
+                  bids:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Bid"
+
+  /api/v1/wallet:
+    get:
+      summary: Get authenticated user's wallet balance (available + locked escrow)
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Wallet summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Wallet"
+
+  /api/v1/wallet/ledger:
+    get:
+      summary: Get authenticated user's double-entry wallet ledger
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Ledger entries
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [entries]
+                properties:
+                  entries:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/WalletLedgerEntry"
+
+  /api/v1/notifications:
+    get:
+      summary: List notifications and unread count for authenticated user
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: unread_only
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 30
+      responses:
+        "200":
+          description: Notification list
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [notifications, unread_count]
+                properties:
+                  notifications:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Notification"
+                  unread_count:
+                    type: integer
+                    minimum: 0
+
+  /api/v1/notifications/{notificationId}/read:
+    post:
+      summary: Mark a single notification as read (ownership enforced)
+      parameters:
+        - name: notificationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Notification marked read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Notification"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/v1/notifications/read-all:
+    post:
+      summary: Mark all notifications as read for authenticated user
+      responses:
+        "200":
+          description: Updated unread count
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [updated_count, unread_count]
+                properties:
+                  updated_count:
+                    type: integer
+                  unread_count:
+                    type: integer
+
+  /api/v1/notifications/preferences:
+    get:
+      summary: Get authenticated user's notification preferences
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Notification preferences
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationPreferences"
+    patch:
+      summary: Update email/webhook notification preferences
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateNotificationPreferencesRequest"
+      responses:
+        "200":
+          description: Updated preferences
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationPreferences"
+
+  /api/v1/admin/auctions:
+    post:
+      summary: Create a new auction (admin role required)
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAuctionRequest"
+      responses:
+        "201":
+          description: Auction created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Auction"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/v1/admin/auctions/{auctionId}/cancel:
+    post:
+      summary: Cancel an auction and release held escrow (admin role required)
+      parameters:
+        - $ref: "#/components/parameters/AuctionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: Auction cancelled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Auction"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /api/v1/admin/demo/start:
+    post:
+      summary: Start Demo Mode bot fleet simulation (admin role required)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DemoStartRequest"
+      responses:
+        "202":
+          description: Demo simulation started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DemoStatusResponse"
+
+  /api/v1/admin/demo/stop:
+    post:
+      summary: Stop active Demo Mode bot fleet simulation (admin role required)
+      responses:
+        "200":
+          description: Demo simulation stopped
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DemoStatusResponse"
+
+  /api/v1/admin/demo/status:
+    get:
+      summary: Get current Demo Mode simulation status (admin role required)
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Demo status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DemoStatusResponse"
+
+  /api/v1/admin/audit-logs:
+    get:
+      summary: Query immutable audit logs (admin role required)
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Audit logs
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [entries]
+                properties:
+                  entries:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AuditLogEntry"
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: __Host-bidpulse_session
+    csrfHeader:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+  parameters:
+    AuctionId:
+      name: auctionId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+  responses:
+    ErrorResponse:
+      description: Error response
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    HealthStatus:
+      type: object
+      additionalProperties: false
+      required: [status, checks]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        checks:
+          type: object
+          additionalProperties:
+            type: string
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        request_id:
+          type: string
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [email, display_name, password]
+      properties:
+        email:
+          type: string
+          format: email
+        display_name:
+          type: string
+          minLength: 2
+          maxLength: 80
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+    AuthUserResponse:
+      type: object
+      additionalProperties: false
+      required: [user_id, display_name, role, csrf_token]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        display_name:
+          type: string
+        role:
+          type: string
+          enum: [bidder, admin, bot]
+        csrf_token:
+          type: string
+    Auction:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - seller_id
+        - title
+        - currency
+        - starting_price_cents
+        - min_increment_cents
+        - current_price_cents
+        - min_next_bid_cents
+        - bid_count
+        - status
+        - starts_at
+        - original_ends_at
+        - ends_at
+        - extension_count
+        - max_extensions
+        - version
+      properties:
+        id:
+          type: string
+          format: uuid
+        seller_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type: string
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        starting_price_cents:
+          type: integer
+        min_increment_cents:
+          type: integer
+        current_price_cents:
+          type: integer
+        min_next_bid_cents:
+          type: integer
+        bid_count:
+          type: integer
+        current_high_bidder_id:
+          type: [string, "null"]
+          format: uuid
+        status:
+          type: string
+          enum: [DRAFT, SCHEDULED, ACTIVE, SETTLING, SETTLED, NO_BIDS, CANCELLED]
+        starts_at:
+          type: string
+          format: date-time
+        original_ends_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        extension_count:
+          type: integer
+        max_extensions:
+          type: integer
+        version:
+          type: integer
+    CreateAuctionRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - title
+        - currency
+        - starting_price_cents
+        - min_increment_cents
+        - starts_at
+        - ends_at
+      properties:
+        title:
+          type: string
+          minLength: 3
+          maxLength: 200
+        description:
+          type: string
+          maxLength: 4000
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        starting_price_cents:
+          type: integer
+          minimum: 1
+        min_increment_cents:
+          type: integer
+          minimum: 1
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        anti_snipe_window_seconds:
+          type: integer
+          minimum: 0
+          default: 10
+        anti_snipe_extend_seconds:
+          type: integer
+          minimum: 0
+          default: 15
+        max_extensions:
+          type: integer
+          minimum: 0
+          default: 20
+    Bid:
+      type: object
+      additionalProperties: false
+      required: [id, auction_id, bidder_id, amount_cents, status, triggered_extension, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        auction_id:
+          type: string
+          format: uuid
+        bidder_id:
+          type: string
+          format: uuid
+        amount_cents:
+          type: integer
+        status:
+          type: string
+          enum: [ACCEPTED, OUTBID, WON, LOST]
+        triggered_extension:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+    Wallet:
+      type: object
+      additionalProperties: false
+      required: [user_id, currency, available_cents, locked_cents, version]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        currency:
+          type: string
+        available_cents:
+          type: integer
+        locked_cents:
+          type: integer
+        version:
+          type: integer
+    WalletLedgerEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - entry_type
+        - delta_available_cents
+        - delta_locked_cents
+        - balance_available_after
+        - balance_locked_after
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        auction_id:
+          type: [string, "null"]
+          format: uuid
+        entry_type:
+          type: string
+          enum: [DEPOSIT, ESCROW_LOCK, ESCROW_RELEASE, ESCROW_CAPTURE, REFUND, ADMIN_ADJUST]
+        delta_available_cents:
+          type: integer
+        delta_locked_cents:
+          type: integer
+        balance_available_after:
+          type: integer
+        balance_locked_after:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+    Notification:
+      type: object
+      additionalProperties: false
+      required: [id, auction_id, type, title, body, metadata, read_at, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        auction_id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [OUTBID, AUCTION_WON, AUCTION_LOST, AUCTION_ENDING_SOON]
+        title:
+          type: string
+        body:
+          type: string
+        metadata:
+          type: object
+        read_at:
+          type: [string, "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+    NotificationPreferences:
+      type: object
+      additionalProperties: false
+      required: [email_enabled, webhook_url]
+      properties:
+        email_enabled:
+          type: boolean
+        webhook_url:
+          type: [string, "null"]
+          format: uri
+    UpdateNotificationPreferencesRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        email_enabled:
+          type: boolean
+        webhook_url:
+          type: [string, "null"]
+          pattern: "^https://"
+    DemoStartRequest:
+      type: object
+      additionalProperties: false
+      required: [auction_count, bot_count, pace]
+      properties:
+        auction_count:
+          type: integer
+          minimum: 1
+          maximum: 20
+        bot_count:
+          type: integer
+          minimum: 1
+          maximum: 100
+        pace:
+          type: string
+          enum: [slow, normal, intense]
+    DemoStatusResponse:
+      type: object
+      additionalProperties: false
+      required: [running, active_bots, active_auctions, bids_submitted]
+      properties:
+        running:
+          type: boolean
+        active_bots:
+          type: integer
+        active_auctions:
+          type: integer
+        bids_submitted:
+          type: integer
+    AuditLogEntry:
+      type: object
+      additionalProperties: false
+      required: [id, actor_role, action, resource_type, created_at]
+      properties:
+        id:
+          type: integer
+        actor_id:
+          type: [string, "null"]
+          format: uuid
+        actor_role:
+          type: string
+        action:
+          type: string
+        resource_type:
+          type: string
+        resource_id:
+          type: [string, "null"]
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
