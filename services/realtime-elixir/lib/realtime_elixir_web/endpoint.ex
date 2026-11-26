@@ -1,22 +1,24 @@
 defmodule RealtimeElixirWeb.Endpoint do
   use Phoenix.Endpoint, otp_app: :realtime_elixir
 
-  socket "/socket", RealtimeElixirWeb.UserSocket,
+  socket("/socket", RealtimeElixirWeb.UserSocket,
     websocket: [
       check_origin: {__MODULE__, :check_origin?, []},
       timeout: 45_000
     ],
     longpoll: false
+  )
 
-  plug Plug.RequestId
-  plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
+  plug(Plug.RequestId)
+  plug(Plug.Telemetry, event_prefix: [:phoenix, :endpoint])
 
-  plug Plug.Parsers,
+  plug(Plug.Parsers,
     parsers: [:json],
     pass: ["application/json"],
     json_decoder: Phoenix.json_library()
+  )
 
-  plug RealtimeElixirWeb.Router
+  plug(RealtimeElixirWeb.Router)
 
   def check_origin?(%URI{} = uri) do
     configured =

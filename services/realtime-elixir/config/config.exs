@@ -8,8 +8,7 @@ config :realtime_elixir, RealtimeElixirWeb.Endpoint,
 
 config :phoenix, :json_library, Jason
 
-config :logger, :default_handler,
-  formatter: {RealtimeElixir.Observability.JsonFormatter, []}
+config :logger, :default_handler, formatter: {RealtimeElixir.Observability.JsonFormatter, []}
 
 config :logger, level: :info
 

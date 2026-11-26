@@ -4,9 +4,9 @@ defmodule RealtimeElixirWeb.UserSocket do
 
   alias RealtimeElixir.CoreClient
 
-  channel "auction:*", RealtimeElixirWeb.AuctionChannel
-  channel "lobby:auctions", RealtimeElixirWeb.LobbyChannel
-  channel "user:*", RealtimeElixirWeb.UserChannel
+  channel("auction:*", RealtimeElixirWeb.AuctionChannel)
+  channel("lobby:auctions", RealtimeElixirWeb.LobbyChannel)
+  channel("user:*", RealtimeElixirWeb.UserChannel)
 
   @impl true
   def connect(%{"ws_ticket" => ticket}, socket, _connect_info)

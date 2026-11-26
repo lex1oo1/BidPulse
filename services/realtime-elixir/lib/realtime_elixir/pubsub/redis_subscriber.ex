@@ -78,7 +78,9 @@ defmodule RealtimeElixir.PubSub.RedisSubscriber do
 
     case Redix.PubSub.start_link(conn_opts) do
       {:ok, pubsub} ->
-        {:ok, _ref1} = Redix.PubSub.psubscribe(pubsub, ["bidpulse:auction:*", "bidpulse:user:*"], self())
+        {:ok, _ref1} =
+          Redix.PubSub.psubscribe(pubsub, ["bidpulse:auction:*", "bidpulse:user:*"], self())
+
         {:ok, _ref2} = Redix.PubSub.subscribe(pubsub, "bidpulse:lobby", self())
         {:ok, %{pubsub: pubsub, connected: false}}
 
@@ -106,12 +108,18 @@ defmodule RealtimeElixir.PubSub.RedisSubscriber do
     {:noreply, %{state | connected: false}}
   end
 
-  def handle_info({:redix_pubsub, _pubsub, _ref, :message, %{channel: channel, payload: payload}}, state) do
+  def handle_info(
+        {:redix_pubsub, _pubsub, _ref, :message, %{channel: channel, payload: payload}},
+        state
+      ) do
     _ = route_message(channel, payload)
     {:noreply, state}
   end
 
-  def handle_info({:redix_pubsub, _pubsub, _ref, :pmessage, %{channel: channel, payload: payload}}, state) do
+  def handle_info(
+        {:redix_pubsub, _pubsub, _ref, :pmessage, %{channel: channel, payload: payload}},
+        state
+      ) do
     _ = route_message(channel, payload)
     {:noreply, state}
   end

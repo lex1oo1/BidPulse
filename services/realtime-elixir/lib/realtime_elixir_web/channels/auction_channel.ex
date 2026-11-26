@@ -89,7 +89,10 @@ defmodule RealtimeElixirWeb.AuctionChannel do
           {:reply, {:error, rejection}, socket}
 
         {:error, _reason} ->
-          {:reply, {:error, %{"reason" => "SERVICE_UNAVAILABLE", "message" => "core service unavailable"}}, socket}
+          {:reply,
+           {:error,
+            %{"reason" => "SERVICE_UNAVAILABLE", "message" => "core service unavailable"}},
+           socket}
       end
     else
       false ->

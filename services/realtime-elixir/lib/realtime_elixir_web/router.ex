@@ -1,19 +1,18 @@
 defmodule RealtimeElixirWeb.Router do
   use Phoenix.Router
-  import Phoenix.Plug, only: []
   import Plug.Conn
 
   pipeline :api do
-    plug :accepts, ["json"]
-    plug :put_security_headers
+    plug(:accepts, ["json"])
+    plug(:put_security_headers)
   end
 
   scope "/", RealtimeElixirWeb do
-    pipe_through :api
+    pipe_through(:api)
 
-    get "/healthz", HealthController, :healthz
-    get "/readyz", HealthController, :readyz
-    get "/metrics", HealthController, :metrics
+    get("/healthz", HealthController, :healthz)
+    get("/readyz", HealthController, :readyz)
+    get("/metrics", HealthController, :metrics)
   end
 
   defp put_security_headers(conn, _opts) do

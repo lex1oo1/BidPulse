@@ -52,8 +52,6 @@ defmodule RealtimeElixir.Auctions.AuctionServer do
 
   @impl true
   def init(auction_id) do
-    Logger.metadata(auction_id: auction_id)
-
     state = %{
       auction_id: auction_id,
       hydrated: false,
@@ -89,95 +87,130 @@ defmodule RealtimeElixir.Auctions.AuctionServer do
 
   @impl true
   def handle_cast({:apply_bid_accepted, event}, %{hydrated: false} = state) do
-    new_state = hydrate_from_core(state)
-    handle_cast({:apply_bid_accepted, event}, new_state)
+    state
+    |> hydrate_from_core()
+    |> do_apply_bid_accepted(event)
   end
 
   def handle_cast({:apply_bid_accepted, event}, state) do
-    incoming_version = fetch_field(event, :version)
-    current_version = state.snapshot.version
-
-    if is_integer(incoming_version) and incoming_version > current_version do
-      prev_ends_at = state.snapshot.ends_at
-      new_ends_at = fetch_field(event, :ends_at) || prev_ends_at
-      extended? = fetch_field(event, :extended) == true
-      ext_count = fetch_field(event, :extension_count) || state.snapshot.anti_snipe.extension_count
-      bidder_id = fetch_field(event, :bidder_id) || state.snapshot.current_high_bidder_id
-
-      bidder_name =
-        fetch_field(event, :bidder_display_name) ||
-          state.snapshot.current_high_bidder_display_name
-
-      amount_cents =
-        fetch_field(event, :amount_cents) || fetch_field(event, :current_price_cents) ||
-          state.snapshot.current_price_cents
-
-      min_next = fetch_field(event, :min_next_bid_cents) || state.snapshot.min_next_bid_cents
-      bid_count = fetch_field(event, :bid_count) || state.snapshot.bid_count
-      server_time = fetch_field(event, :server_time) || DateTime.utc_now() |> DateTime.to_iso8601()
-
-      updated_snapshot = %{
-        state.snapshot
-        | current_price_cents: amount_cents,
-          min_next_bid_cents: min_next,
-          bid_count: bid_count,
-          current_high_bidder_id: bidder_id,
-          current_high_bidder_display_name: bidder_name,
-          ends_at: new_ends_at,
-          server_time: server_time,
-          version: incoming_version,
-          anti_snipe: %{state.snapshot.anti_snipe | extension_count: ext_count}
-      }
-
-      bid_payload = %{
-        "auction_id" => state.auction_id,
-        "bid_id" => fetch_field(event, :bid_id),
-        "bidder_id" => bidder_id,
-        "bidder_display_name" => bidder_name,
-        "amount_cents" => amount_cents,
-        "min_next_bid_cents" => min_next,
-        "bid_count" => bid_count,
-        "ends_at" => new_ends_at,
-        "extended" => extended?,
-        "extension_count" => ext_count,
-        "version" => incoming_version,
-        "server_time" => server_time
-      }
-
-      broadcast_auction(state.auction_id, "bid_accepted", bid_payload)
-
-      if extended? do
-        ext_payload = %{
-          "auction_id" => state.auction_id,
-          "trigger_bid_id" => fetch_field(event, :bid_id),
-          "previous_ends_at" => prev_ends_at,
-          "new_ends_at" => new_ends_at,
-          "extended_by_seconds" => updated_snapshot.anti_snipe.extend_seconds,
-          "extension_count" => ext_count,
-          "max_extensions" => updated_snapshot.anti_snipe.max_extensions,
-          "version" => incoming_version,
-          "server_time" => server_time
-        }
-
-        broadcast_auction(state.auction_id, "auction_extended", ext_payload)
-      end
-
-      broadcast_lobby(updated_snapshot)
-
-      new_state =
-        %{state | snapshot: updated_snapshot}
-        |> schedule_timers()
-
-      {:noreply, new_state}
-    else
-      {:noreply, state}
-    end
+    do_apply_bid_accepted(state, event)
   end
 
   def handle_cast({:apply_auction_settled, _event}, %{hydrated: false} = state),
     do: {:noreply, state}
 
   def handle_cast({:apply_auction_settled, event}, state) do
+    {:noreply, apply_settled_event(state, event)}
+  end
+
+  @impl true
+  def handle_info(:retry_hydrate, state) do
+    {:noreply, hydrate_from_core(state)}
+  end
+
+  def handle_info(:ending_soon_tick, %{snapshot: %{status: "ACTIVE"}} = state) do
+    if state.ending_soon_sent do
+      {:noreply, %{state | ending_soon_ref: nil}}
+    else
+      remaining = max(1, remaining_seconds(state.snapshot.ends_at))
+      _ = CoreClient.notify_ending_soon(state.auction_id, remaining)
+      {:noreply, %{state | ending_soon_ref: nil, ending_soon_sent: true}}
+    end
+  end
+
+  def handle_info(:ending_soon_tick, state), do: {:noreply, %{state | ending_soon_ref: nil}}
+
+  def handle_info(:settle_tick, %{snapshot: %{status: "ACTIVE"}} = state) do
+    if remaining_ms(state.snapshot.ends_at) > 50 do
+      {:noreply, schedule_timers(%{state | settle_ref: nil})}
+    else
+      {:noreply, attempt_settle(state)}
+    end
+  end
+
+  def handle_info(:settle_tick, state), do: {:noreply, %{state | settle_ref: nil}}
+
+  defp do_apply_bid_accepted(%{hydrated: false} = state, _event), do: {:noreply, state}
+
+  defp do_apply_bid_accepted(state, event) do
+    incoming_version = fetch_field(event, :version)
+
+    if is_integer(incoming_version) and incoming_version > state.snapshot.version do
+      updated_snapshot = merge_bid_into_snapshot(state.snapshot, event, incoming_version)
+      broadcast_bid_events(state.auction_id, state.snapshot.ends_at, updated_snapshot, event)
+      {:noreply, %{state | snapshot: updated_snapshot} |> schedule_timers()}
+    else
+      {:noreply, state}
+    end
+  end
+
+  defp merge_bid_into_snapshot(snap, event, incoming_version) do
+    amount_cents =
+      fetch_field(event, :amount_cents) ||
+        pick(event, :current_price_cents, snap.current_price_cents)
+
+    %{
+      snap
+      | current_price_cents: amount_cents,
+        min_next_bid_cents: pick(event, :min_next_bid_cents, snap.min_next_bid_cents),
+        bid_count: pick(event, :bid_count, snap.bid_count),
+        current_high_bidder_id: pick(event, :bidder_id, snap.current_high_bidder_id),
+        current_high_bidder_display_name:
+          pick(event, :bidder_display_name, snap.current_high_bidder_display_name),
+        ends_at: pick(event, :ends_at, snap.ends_at),
+        server_time: pick(event, :server_time, DateTime.utc_now() |> DateTime.to_iso8601()),
+        version: incoming_version,
+        anti_snipe: %{
+          snap.anti_snipe
+          | extension_count: pick(event, :extension_count, snap.anti_snipe.extension_count)
+        }
+    }
+  end
+
+  defp pick(event, key, default) do
+    case fetch_field(event, key) do
+      nil -> default
+      val -> val
+    end
+  end
+
+  defp broadcast_bid_events(auction_id, prev_ends_at, snap, event) do
+    bid_id = fetch_field(event, :bid_id)
+    extended? = fetch_field(event, :extended) == true
+
+    broadcast_auction(auction_id, "bid_accepted", %{
+      "auction_id" => auction_id,
+      "bid_id" => bid_id,
+      "bidder_id" => snap.current_high_bidder_id,
+      "bidder_display_name" => snap.current_high_bidder_display_name,
+      "amount_cents" => snap.current_price_cents,
+      "min_next_bid_cents" => snap.min_next_bid_cents,
+      "bid_count" => snap.bid_count,
+      "ends_at" => snap.ends_at,
+      "extended" => extended?,
+      "extension_count" => snap.anti_snipe.extension_count,
+      "version" => snap.version,
+      "server_time" => snap.server_time
+    })
+
+    if extended? do
+      broadcast_auction(auction_id, "auction_extended", %{
+        "auction_id" => auction_id,
+        "trigger_bid_id" => bid_id,
+        "previous_ends_at" => prev_ends_at,
+        "new_ends_at" => snap.ends_at,
+        "extended_by_seconds" => snap.anti_snipe.extend_seconds,
+        "extension_count" => snap.anti_snipe.extension_count,
+        "max_extensions" => snap.anti_snipe.max_extensions,
+        "version" => snap.version,
+        "server_time" => snap.server_time
+      })
+    end
+
+    broadcast_lobby(snap)
+  end
+
+  defp apply_settled_event(state, event) do
     incoming_version = fetch_field(event, :version) || 0
 
     if incoming_version > state.snapshot.version do
@@ -194,7 +227,7 @@ defmodule RealtimeElixir.Auctions.AuctionServer do
           version: incoming_version
       }
 
-      settled_payload = %{
+      broadcast_auction(state.auction_id, "auction_settled", %{
         "auction_id" => state.auction_id,
         "status" => status,
         "winner_id" => fetch_field(event, :winner_id),
@@ -203,72 +236,47 @@ defmodule RealtimeElixir.Auctions.AuctionServer do
         "total_bids" => total_bids,
         "settled_at" => settled_at,
         "version" => incoming_version
-      }
+      })
 
-      broadcast_auction(state.auction_id, "auction_settled", settled_payload)
       broadcast_lobby(updated_snapshot)
 
-      new_state =
-        state
-        |> cancel_timers()
-        |> Map.put(:snapshot, updated_snapshot)
-
-      {:noreply, new_state}
+      state
+      |> cancel_timers()
+      |> Map.put(:snapshot, updated_snapshot)
     else
-      {:noreply, state}
+      state
     end
   end
 
-  @impl true
-  def handle_info(:retry_hydrate, state) do
-    {:noreply, hydrate_from_core(state)}
-  end
+  defp attempt_settle(state) do
+    idem_key = "settle:#{state.auction_id}:v#{state.snapshot.version}"
 
-  def handle_info(:ending_soon_tick, %{snapshot: %{status: "ACTIVE"}} = state) do
-    if not state.ending_soon_sent do
-      remaining = max(1, remaining_seconds(state.snapshot.ends_at))
-      _ = CoreClient.notify_ending_soon(state.auction_id, remaining)
-      {:noreply, %{state | ending_soon_ref: nil, ending_soon_sent: true}}
-    else
-      {:noreply, %{state | ending_soon_ref: nil}}
+    case CoreClient.settle_auction(state.auction_id, idem_key) do
+      {:ok, res} ->
+        apply_settled_event(%{state | settle_ref: nil, settle_attempts: 0}, res)
+
+      {:error, reason} ->
+        schedule_settle_retry(state, reason)
     end
   end
 
-  def handle_info(:ending_soon_tick, state), do: {:noreply, %{state | ending_soon_ref: nil}}
+  defp schedule_settle_retry(state, reason) do
+    attempt = state.settle_attempts + 1
 
-  def handle_info(:settle_tick, %{snapshot: %{status: "ACTIVE"}} = state) do
-    remaining_ms = remaining_ms(state.snapshot.ends_at)
+    if attempt <= @max_settle_retries do
+      backoff_ms = trunc(:math.pow(2, attempt - 1) * 500)
 
-    if remaining_ms > 50 do
-      {:noreply, schedule_timers(%{state | settle_ref: nil})}
+      Logger.warning(
+        "SettleAuction failed (attempt #{attempt}): #{inspect(reason)}; retrying in #{backoff_ms}ms"
+      )
+
+      ref = Process.send_after(self(), :settle_tick, backoff_ms)
+      %{state | settle_ref: ref, settle_attempts: attempt}
     else
-      idem_key = "settle:#{state.auction_id}:v#{state.snapshot.version}"
-
-      case CoreClient.settle_auction(state.auction_id, idem_key) do
-        {:ok, res} ->
-          handle_cast({:apply_auction_settled, res}, %{state | settle_ref: nil, settle_attempts: 0})
-
-        {:error, reason} ->
-          attempt = state.settle_attempts + 1
-
-          if attempt <= @max_settle_retries do
-            backoff_ms = trunc(:math.pow(2, attempt - 1) * 500)
-
-            Logger.warning(
-              "SettleAuction failed (attempt #{attempt}): #{inspect(reason)}; retrying in #{backoff_ms}ms"
-            )
-
-            ref = Process.send_after(self(), :settle_tick, backoff_ms)
-            {:noreply, %{state | settle_ref: ref, settle_attempts: attempt}}
-          else
-            Logger.error("SettleAuction exhausted retries: #{inspect(reason)}")
-            {:noreply, %{state | settle_ref: nil}}
-          end
-      end
+      Logger.error("SettleAuction exhausted retries: #{inspect(reason)}")
+      %{state | settle_ref: nil}
     end
   end
-
-  def handle_info(:settle_tick, state), do: {:noreply, %{state | settle_ref: nil}}
 
   defp hydrate_from_core(state) do
     case CoreClient.get_auction_state(state.auction_id) do
@@ -286,15 +294,14 @@ defmodule RealtimeElixir.Auctions.AuctionServer do
   defp schedule_timers(%{snapshot: %{status: "ACTIVE"}} = state) do
     state = cancel_timers(state)
     ms_until_end = remaining_ms(state.snapshot.ends_at)
-
     settle_ref = Process.send_after(self(), :settle_tick, ms_until_end)
 
     ending_soon_ref =
-      if not state.ending_soon_sent do
+      if state.ending_soon_sent do
+        nil
+      else
         ms_until_soon = max(0, ms_until_end - @ending_soon_threshold_sec * 1_000)
         Process.send_after(self(), :ending_soon_tick, ms_until_soon)
-      else
-        nil
       end
 
     %{state | settle_ref: settle_ref, ending_soon_ref: ending_soon_ref}
