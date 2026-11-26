@@ -28,10 +28,11 @@ type Config struct {
 	AllowedOrigins       []string
 	SessionHashPepper    []byte
 	WebhookEncryptionKey []byte
-	SessionTTL           time.Duration
-	WSTicketTTL          time.Duration
-	ShutdownTimeout      time.Duration
-	CookieSecure         bool
+	SessionTTL                time.Duration
+	WSTicketTTL               time.Duration
+	ShutdownTimeout           time.Duration
+	CookieSecure              bool
+	InitialVirtualBalanceCents int64
 }
 
 func Load(logger *slog.Logger) (Config, error) {
@@ -64,6 +65,18 @@ func Load(logger *slog.Logger) (Config, error) {
 			return Config{}, fmt.Errorf("invalid COOKIE_SECURE %q: %w", rawCookieSecure, parseErr)
 		}
 		cookieSecure = parsed
+	}
+
+	var initialBalanceCents int64
+	if appEnv != "production" {
+		initialBalanceCents = 1_000_000
+	}
+	if rawInitBal := strings.TrimSpace(os.Getenv("INITIAL_VIRTUAL_BALANCE_CENTS")); rawInitBal != "" {
+		parsedBal, parseErr := strconv.ParseInt(rawInitBal, 10, 64)
+		if parseErr != nil || parsedBal < 0 {
+			return Config{}, fmt.Errorf("invalid INITIAL_VIRTUAL_BALANCE_CENTS %q", rawInitBal)
+		}
+		initialBalanceCents = parsedBal
 	}
 
 	pepper, err := resolveSecretBytes(
@@ -123,8 +136,9 @@ func Load(logger *slog.Logger) (Config, error) {
 		WebhookEncryptionKey: webhookKey,
 		SessionTTL:           sessionTTL,
 		WSTicketTTL:          wsTicketTTL,
-		ShutdownTimeout:      shutdownTimeout,
-		CookieSecure:         cookieSecure,
+		ShutdownTimeout:           shutdownTimeout,
+		CookieSecure:              cookieSecure,
+		InitialVirtualBalanceCents: initialBalanceCents,
 	}, nil
 }
 

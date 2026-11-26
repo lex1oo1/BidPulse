@@ -18,31 +18,33 @@ type HTTPServer struct {
 	audits         *service.AuditService
 	dbPinger       repository.Pinger
 	redisPinger    repository.Pinger
-	botFleetURL    string
-	botFleetToken  string
-	botHTTPClient  *http.Client
-	allowedOrigins []string
-	limiter        *RateLimiter
-	logger         *slog.Logger
-	metrics        *observability.Metrics
-	handler        http.Handler
+	botFleetURL            string
+	botFleetToken          string
+	botHTTPClient          *http.Client
+	allowedOrigins         []string
+	initialBalanceCents    int64
+	limiter                *RateLimiter
+	logger                 *slog.Logger
+	metrics                *observability.Metrics
+	handler                http.Handler
 }
 
 type ServerDeps struct {
-	Auth           *service.AuthService
-	Auctions       *service.AuctionService
-	Wallets        *service.WalletService
-	Notifications  *service.NotificationService
-	Audits         *service.AuditService
-	DBPinger       repository.Pinger
-	RedisPinger    repository.Pinger
-	BotFleetURL    string
-	BotFleetToken  string
-	AllowedOrigins []string
-	RateLimitRPS   float64
-	RateLimitBurst int
-	Logger         *slog.Logger
-	Metrics        *observability.Metrics
+	Auth                   *service.AuthService
+	Auctions               *service.AuctionService
+	Wallets                *service.WalletService
+	Notifications          *service.NotificationService
+	Audits                 *service.AuditService
+	DBPinger               repository.Pinger
+	RedisPinger            repository.Pinger
+	BotFleetURL            string
+	BotFleetToken          string
+	AllowedOrigins         []string
+	InitialBalanceCents    int64
+	RateLimitRPS           float64
+	RateLimitBurst         int
+	Logger                 *slog.Logger
+	Metrics                *observability.Metrics
 }
 
 func NewHTTPServer(deps ServerDeps) *HTTPServer {
@@ -65,9 +67,10 @@ func NewHTTPServer(deps ServerDeps) *HTTPServer {
 		redisPinger:    deps.RedisPinger,
 		botFleetURL:    deps.BotFleetURL,
 		botFleetToken:  deps.BotFleetToken,
-		botHTTPClient:  &http.Client{},
-		allowedOrigins: deps.AllowedOrigins,
-		limiter:        NewRateLimiter(rps, burst),
+		botHTTPClient:       &http.Client{},
+		allowedOrigins:      deps.AllowedOrigins,
+		initialBalanceCents: deps.InitialBalanceCents,
+		limiter:             NewRateLimiter(rps, burst),
 		logger:         deps.Logger,
 		metrics:        deps.Metrics,
 	}
@@ -105,6 +108,7 @@ func NewHTTPServer(deps ServerDeps) *HTTPServer {
 	// Admin RBAC routes
 	mux.HandleFunc("POST /api/v1/admin/auctions", s.requireAdmin(s.handleAdminCreateAuction))
 	mux.HandleFunc("POST /api/v1/admin/auctions/{auctionId}/cancel", s.requireAdmin(s.handleAdminCancelAuction))
+	mux.HandleFunc("POST /api/v1/admin/wallets/{userId}/deposit", s.requireAdmin(s.handleAdminWalletDeposit))
 	mux.HandleFunc("POST /api/v1/admin/demo/start", s.requireAdmin(s.handleAdminDemoProxy))
 	mux.HandleFunc("POST /api/v1/admin/demo/stop", s.requireAdmin(s.handleAdminDemoProxy))
 	mux.HandleFunc("GET /api/v1/admin/demo/status", s.requireAdmin(s.handleAdminDemoProxy))

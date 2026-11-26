@@ -123,6 +123,54 @@ func (s *HTTPServer) handleAdminCancelAuction(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, serializeAuction(cancelled))
 }
 
+type adminDepositRequest struct {
+	AmountCents int64 `json:"amount_cents"`
+}
+
+func (s *HTTPServer) handleAdminWalletDeposit(w http.ResponseWriter, r *http.Request) {
+	authCtx, ok := AuthFromContext(r.Context())
+	if !ok {
+		writeError(w, r, http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+		return
+	}
+	userID, err := uuid.Parse(r.PathValue("userId"))
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "INVALID_INPUT", "invalid userId")
+		return
+	}
+	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if err := domain.ValidateIdempotencyKey(idemKey); err != nil {
+		writeDomainError(w, r, err)
+		return
+	}
+	var req adminDepositRequest
+	if err := decodeJSONStrict(w, r, &req); err != nil {
+		writeError(w, r, http.StatusBadRequest, "INVALID_JSON", "invalid request payload")
+		return
+	}
+	wallet, err := s.wallets.Deposit(r.Context(), userID, req.AmountCents, idemKey)
+	if err != nil {
+		writeDomainError(w, r, err)
+		return
+	}
+	_ = s.audits.Record(r.Context(), domain.AuditLog{
+		ActorID:      &authCtx.User.ID,
+		ActorRole:    string(authCtx.User.Role),
+		Action:       "wallet.deposit",
+		ResourceType: "wallet",
+		ResourceID:   &userID,
+		RequestID:    observability.RequestIDFromContext(r.Context()),
+		IPAddress:    clientIP(r),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user_id":         wallet.UserID.String(),
+		"currency":        wallet.Currency,
+		"available_cents": wallet.AvailableCents,
+		"locked_cents":    wallet.LockedCents,
+		"version":         wallet.Version,
+	})
+}
+
 func (s *HTTPServer) handleAdminDemoProxy(w http.ResponseWriter, r *http.Request) {
 	if s.botFleetURL == "" {
 		writeError(w, r, http.StatusServiceUnavailable, "BOT_FLEET_UNAVAILABLE", "bot-fleet service is not configured")
