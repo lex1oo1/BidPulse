@@ -1,27 +1,28 @@
 # `services/bot-fleet/` — Agent Governance & Service Architecture
 
 ## Role & Ownership
-`services/bot-fleet` is an **isolated load-testing and Demo Mode bot orchestrator** written in Go. Every simulated bot behaves strictly like an external end-user connecting over public HTTP and WebSocket interfaces.
+`services/bot-fleet` is an **isolated load-testing and Demo Mode bot orchestrator** written in Go. Every simulated bot behaves strictly like an external end-user connecting over public HTTP and Phoenix WebSocket APIs.
 
-### Owned Domains
-1. **Scenario Orchestrator:** Manages Demo Mode simulation runs (`StartDemo`, `StopDemo`, `GetDemoStatus`) with bounded concurrency, clean context cancellation, and graceful shutdown.
-2. **Public API & Phoenix Socket Client:** Authenticates bot accounts via `POST /api/v1/auth/login` (using cookie jar + CSRF token), fetches single-use WS tickets via `POST /api/v1/auth/ws-ticket`, connects to Phoenix WebSocket `/socket/websocket`, joins `auction:<id>` and `user:<bot_user_id>`, and sends `place_bid` events with unique UUID `idempotency_key`s.
-3. **Bot Personalities & Rate Guardrails:** Implements distinct bidding behaviors (e.g., `steady`, `aggressive`, `anti_snipe_tester`) with strict per-bot rate limits, max bid caps, and exponential backoff on reconnect.
-4. **Control Plane & Observability:** Authenticated internal control HTTP endpoint (secured by shared HMAC/bearer service token from environment — never hardcoded) for Admin Demo Mode triggers, plus `/healthz`, `/readyz`, `/metrics`, and `slog` JSON logging.
+### Package Structure
+- `cmd/bot-fleet/main.go` — Entrypoint supporting Admin control-plane triggers and CLI startup flags (`-auto-start`, `-auctions`, `-bots`, `-pace`) with graceful `SIGINT`/`SIGTERM` shutdown.
+- `internal/config/` — Environment loader (fails closed in `production` if `BOT_FLEET_TOKEN`, `DEMO_ADMIN_EMAIL`, or `DEMO_ADMIN_PASSWORD` are unset).
+- `internal/observability/` — Structured `log/slog` JSON logger and Prometheus registry (`bidpulse_bots_active`, `bidpulse_bot_bids_sent_total`, `bidpulse_bot_ws_reconnects_total`).
+- `internal/client/` — Public HTTP `RESTClient` (`__Host-bidpulse_session` cookie + `X-CSRF-Token` + `Idempotency-Key`) and `PhoenixClient` v2 WebSocket client (`?vsn=2.0.0&ws_ticket=<ticket>`, 25s heartbeats, clean close).
+- `internal/strategy/` — `Aggressive`, `Sniper`, and `Conservative` bidding strategies with budget caps and pace controls (`slow`, `normal`, `intense`).
+- `internal/orchestrator/` — Seeds `N` diverse auctions, registers/funds `M` bots over public REST, spawns `M` concurrent WebSocket goroutines reacting in real time, and halts cleanly on `Stop()`.
+- `internal/server/` — Constant-time Bearer-authenticated control API (`/internal/demo/start`, `/internal/demo/stop`, `/internal/demo/status`), `/healthz`, `/readyz`, and `/metrics`.
 
 ## Service Invariants
-- **External Client Parity:** Bots MUST go through the exact same HTTP auth, WS ticket exchange, Phoenix Channel join, and `place_bid` validation path as real browsers.
-- **Idempotency Compliance:** Every bot bid attempt generates a fresh UUIDv4 `idempotency_key` (retried with the *same* key only on network ambiguity, never reused across distinct bids).
-- **Bounded Resource Usage:** Enforce hard caps on concurrent bot goroutines, bids-per-second, and maximum simulation duration so Demo Mode cannot exhaust local CPU/DB resources.
-- **Payload Conformance:** All WebSocket frames sent/received MUST conform strictly to `contracts/schemas/ws/v1/`.
+- **External Client Parity:** Bots MUST authenticate via public HTTP REST, exchange single-use WS tickets, join Phoenix Channels (`auction:<id>`, `user:<bot_id>`), and submit bids with fresh UUIDv4 `idempotency_key`s.
+- **Bounded Concurrency:** `auction_count` (1–20) and `bot_count` (1–100) are bounded; `Stop()` closes every WebSocket and awaits `sync.WaitGroup` completion.
 
-## Local Commands (Active from Level 4+)
-- `go test -race -v ./...`
-- `go vet ./...`
-- `golangci-lint run ./...`
+## Build, Lint & Test Commands
+- **Build:** `cd services/bot-fleet && go build ./cmd/bot-fleet`
+- **Vet:** `cd services/bot-fleet && go vet ./...`
+- **Race Tests:** `cd services/bot-fleet && go test -race -v -count=1 ./...`
+- **Docker Build (repo root context):** `docker build -f services/bot-fleet/Dockerfile -t bidpulse/bot-fleet:local .`
 
 ## Forbidden Boundaries
-- **DO NOT** import ANY package from `services/core-go` (including `pkg/`, `internal/`, or domain structs).
+- **DO NOT** import ANY package from `services/core-go`.
 - **DO NOT** connect to PostgreSQL, Redis, or `core-go` gRPC directly.
-- **DO NOT** bypass authentication or forge session cookies.
-- **DO NOT** hardcode bot passwords or control-plane tokens in source code; read them exclusively from environment configuration.
+- **DO NOT** hardcode bot passwords or control-plane tokens in source code.
