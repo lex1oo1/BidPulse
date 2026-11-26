@@ -1,0 +1,199 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/mail"
+	"strings"
+	"time"
+
+	"github.com/bidpulse/bidpulse/services/core-go/internal/domain"
+	"github.com/bidpulse/bidpulse/services/core-go/internal/repository"
+	"github.com/bidpulse/bidpulse/services/core-go/internal/security"
+	"github.com/google/uuid"
+)
+
+// precomputed valid Argon2id hash used to equalize timing when login email does not exist.
+var dummyPasswordHash string
+
+func init() {
+	h, err := security.HashPassword("dummy-timing-equalizer-secret-value")
+	if err == nil {
+		dummyPasswordHash = h
+	}
+}
+
+type AuthService struct {
+	users       repository.UserRepository
+	wsTickets   security.WSTicketStore
+	pepper      []byte
+	sessionTTL  time.Duration
+	wsTicketTTL time.Duration
+}
+
+type AuthSessionResult struct {
+	User         domain.User
+	SessionToken string
+	CSRFToken    string
+	ExpiresAt    time.Time
+}
+
+type WSTicketResult struct {
+	Ticket    string
+	ExpiresAt time.Time
+}
+
+func NewAuthService(
+	users repository.UserRepository,
+	wsTickets security.WSTicketStore,
+	pepper []byte,
+	sessionTTL time.Duration,
+	wsTicketTTL time.Duration,
+) *AuthService {
+	return &AuthService{
+		users:       users,
+		wsTickets:   wsTickets,
+		pepper:      pepper,
+		sessionTTL:  sessionTTL,
+		wsTicketTTL: wsTicketTTL,
+	}
+}
+
+func (s *AuthService) Register(ctx context.Context, email, displayName, password string, role domain.UserRole, initialBalanceCents int64, ip net.IP, userAgent string) (AuthSessionResult, error) {
+	parsedEmail, err := mail.ParseAddress(strings.TrimSpace(email))
+	if err != nil || parsedEmail.Address == "" {
+		return AuthSessionResult{}, fmt.Errorf("%w: invalid email address", domain.ErrInvalidInput)
+	}
+	cleanName := strings.TrimSpace(displayName)
+	if len(cleanName) < 2 || len(cleanName) > 80 {
+		return AuthSessionResult{}, fmt.Errorf("%w: display_name must be 2-80 characters", domain.ErrInvalidInput)
+	}
+	if err := domain.ValidatePasswordStrength(password); err != nil {
+		return AuthSessionResult{}, err
+	}
+	if role != domain.RoleBidder && role != domain.RoleAdmin && role != domain.RoleBot {
+		return AuthSessionResult{}, fmt.Errorf("%w: invalid role", domain.ErrInvalidInput)
+	}
+
+	pwHash, err := security.HashPassword(password)
+	if err != nil {
+		return AuthSessionResult{}, fmt.Errorf("hash password: %w", err)
+	}
+
+	user, err := s.users.CreateWithWallet(ctx, domain.User{
+		ID:           uuid.New(),
+		Email:        strings.ToLower(parsedEmail.Address),
+		DisplayName:  cleanName,
+		PasswordHash: pwHash,
+		Role:         role,
+		IsActive:     true,
+	}, "USD", initialBalanceCents)
+	if err != nil {
+		return AuthSessionResult{}, err
+	}
+
+	return s.issueSession(ctx, user, ip, userAgent)
+}
+
+func (s *AuthService) Login(ctx context.Context, email, password string, ip net.IP, userAgent string) (AuthSessionResult, error) {
+	cleanEmail := strings.ToLower(strings.TrimSpace(email))
+	if cleanEmail == "" || password == "" {
+		return AuthSessionResult{}, domain.ErrUnauthorized
+	}
+
+	user, err := s.users.GetByEmail(ctx, cleanEmail)
+	if err != nil {
+		if dummyPasswordHash != "" {
+			_, _ = security.VerifyPassword(password, dummyPasswordHash)
+		}
+		return AuthSessionResult{}, domain.ErrUnauthorized
+	}
+	if !user.IsActive || user.DeletedAt != nil {
+		return AuthSessionResult{}, domain.ErrUnauthorized
+	}
+
+	ok, err := security.VerifyPassword(password, user.PasswordHash)
+	if err != nil || !ok {
+		return AuthSessionResult{}, domain.ErrUnauthorized
+	}
+
+	return s.issueSession(ctx, user, ip, userAgent)
+}
+
+func (s *AuthService) AuthenticateSession(ctx context.Context, rawSessionToken string) (domain.UserSession, domain.User, error) {
+	if strings.TrimSpace(rawSessionToken) == "" {
+		return domain.UserSession{}, domain.User{}, domain.ErrUnauthorized
+	}
+	tokenHash := security.HashToken(rawSessionToken, s.pepper)
+	return s.users.GetSessionByTokenHash(ctx, tokenHash)
+}
+
+func (s *AuthService) ValidateCSRF(session domain.UserSession, rawCSRFToken string) bool {
+	if strings.TrimSpace(rawCSRFToken) == "" {
+		return false
+	}
+	providedHash := security.HashToken(rawCSRFToken, s.pepper)
+	return security.ConstantTimeEqual(session.CSRFTokenHash, providedHash)
+}
+
+func (s *AuthService) Logout(ctx context.Context, userID uuid.UUID) error {
+	return s.users.RevokeAllUserSessions(ctx, userID)
+}
+
+func (s *AuthService) IssueWSTicket(ctx context.Context, user domain.User) (WSTicketResult, error) {
+	ticket, err := security.GenerateOpaqueToken(32)
+	if err != nil {
+		return WSTicketResult{}, err
+	}
+	expiresAt := time.Now().UTC().Add(s.wsTicketTTL)
+	claims := security.WSTicketClaims{
+		UserID:      user.ID,
+		Role:        string(user.Role),
+		DisplayName: user.DisplayName,
+		ExpiresAt:   expiresAt,
+	}
+	if err := s.wsTickets.Issue(ctx, ticket, claims, s.wsTicketTTL); err != nil {
+		return WSTicketResult{}, err
+	}
+	return WSTicketResult{
+		Ticket:    ticket,
+		ExpiresAt: expiresAt,
+	}, nil
+}
+
+func (s *AuthService) VerifyWSTicket(ctx context.Context, ticket string) (security.WSTicketClaims, bool, error) {
+	return s.wsTickets.Consume(ctx, ticket)
+}
+
+func (s *AuthService) issueSession(ctx context.Context, user domain.User, ip net.IP, userAgent string) (AuthSessionResult, error) {
+	rawSession, err := security.GenerateOpaqueToken(32)
+	if err != nil {
+		return AuthSessionResult{}, err
+	}
+	rawCSRF, err := security.GenerateOpaqueToken(32)
+	if err != nil {
+		return AuthSessionResult{}, err
+	}
+
+	expiresAt := time.Now().UTC().Add(s.sessionTTL)
+	sess := domain.UserSession{
+		ID:            uuid.New(),
+		UserID:        user.ID,
+		TokenHash:     security.HashToken(rawSession, s.pepper),
+		CSRFTokenHash: security.HashToken(rawCSRF, s.pepper),
+		IPAddress:     ip,
+		UserAgent:     userAgent,
+		ExpiresAt:     expiresAt,
+	}
+	if err := s.users.CreateSession(ctx, sess); err != nil {
+		return AuthSessionResult{}, err
+	}
+
+	return AuthSessionResult{
+		User:         user,
+		SessionToken: rawSession,
+		CSRFToken:    rawCSRF,
+		ExpiresAt:    expiresAt,
+	}, nil
+}
