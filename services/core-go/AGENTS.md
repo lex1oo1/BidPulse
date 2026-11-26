@@ -3,36 +3,39 @@
 ## Role & Ownership
 `services/core-go` is the **authoritative transactional source of truth** for BidPulse. It is the ONLY service permitted to connect to PostgreSQL.
 
-### Owned Domains
-1. **Identity, Auth & RBAC:** User registration, Argon2id password hashing, opaque `__Host-bidpulse_session` cookies, CSRF token validation, single-use short-lived WebSocket tickets (`POST /api/v1/auth/ws-ticket`), and `VerifySession` gRPC RPC.
-2. **Wallets & Escrow Ledger:** `wallets` (`available_cents`, `locked_cents`) and append-only `wallet_ledger` double-entry bookkeeping.
-3. **Auctions, Bids & Anti-Sniping:** Auction lifecycle management, atomic bid validation, anti-sniping deadline extension, and authoritative auction settlement (`SettleAuction`).
-4. **Idempotency:** Persistent `idempotency_keys` validation (`(scope, actor_id, idempotency_key)` + SHA-256 request hash conflict detection).
-5. **Notifications & Transactional Outbox:** Atomic insertion of `notifications`, `notification_deliveries`, and `outbox_events` inside the same SQL transaction as bids/settlements; background Outbox Relay Worker (`LISTEN/NOTIFY` + 250ms fallback poll + `FOR UPDATE SKIP LOCKED`) publishing to Redis PubSub and dispatching SMTP/Mailpit emails and HMAC-SHA256 webhooks with exponential backoff.
-6. **Audit Logs:** Immutable append-only `audit_logs` for admin actions, settlements, and security-sensitive events.
-7. **Interfaces & Observability:** gRPC server (`AuctionService`), REST HTTP API, `/healthz`, `/readyz`, `/metrics` (Prometheus), and `slog` structured JSON logging.
+### Package Layout (Clean Architecture)
+- `cmd/core-go/main.go` — Service entrypoint, configuration wiring, graceful `SIGINT`/`SIGTERM` shutdown.
+- `internal/config/` — Strict environment loader (fails closed in `production` if required secrets or `DATABASE_URL` are missing; ephemeral CSPRNG warning fallback only in `development`/`test`).
+- `internal/observability/` — Structured `log/slog` JSON logging (`trace_id`, `request_id`) and dedicated Prometheus registry (`/metrics`).
+- `internal/domain/` — Core models, integer `*_cents` money types, pure `MinNextBidCents` / `EvaluateAntiSniping` rules, password strength validation, and typed domain errors.
+- `internal/security/` — Argon2id hashing (`m=65536,t=3,p=2`), HMAC-SHA256 session/CSRF token hashing, AES-256-GCM webhook secret encryption, HMAC webhook signing, and single-use `WSTicketStore` (`RedisWSTicketStore` via atomic `GETDEL` + `MemoryWSTicketStore`).
+- `internal/repository/` — Repository interfaces, `pgx/v5` PostgreSQL implementation (`postgres/`), and thread-safe in-memory implementation (`memory/`).
+- `internal/service/` — `AuthService`, `AuctionService`, `WalletService`, `NotificationService`, `AuditService`, and `OutboxRelay` (`LISTEN outbox_wakeup` + 250ms fallback poll, `FOR UPDATE SKIP LOCKED`, exponential backoff + jitter, SMTP/Mailpit, and signed HTTPS webhooks).
+- `internal/transport/grpc/` — `bidpulse.v1.AuctionService` gRPC server consuming `contracts/gen/go`.
+- `internal/transport/http/` — Hardened REST API (`__Host-bidpulse_session` cookies, synchronized `X-CSRF-Token`, RBAC, rate limiting, strict CSP/CORS/security headers, `/healthz`, `/readyz`, `/metrics`).
 
 ## Concurrency & Database Invariants
 - **Locking Order (Deadlock Prevention):**
   1. Lock `auctions` row first with `SELECT ... FROM auctions WHERE id = $1 FOR UPDATE`.
   2. Lock involved `wallets` rows in **strictly ascending `user_id` UUID order** (`ORDER BY user_id ASC FOR UPDATE`) when locking the new bidder's funds and releasing the previous high bidder's escrow.
-- **Timeouts:** Every DB transaction MUST set `SET LOCAL lock_timeout = '2s'` and `SET LOCAL statement_timeout = '5s'`, backed by Go `context.WithTimeout`.
-- **Escrow Invariant:** `available_cents >= 0`, `locked_cents >= 0`, and every wallet mutation MUST emit a corresponding `wallet_ledger` row with matching `balance_available_after` and `balance_locked_after`.
-- **Anti-Sniping Rule:** Evaluated inside the bid transaction using PostgreSQL `NOW()` (or monotonic transaction timestamp) — if `ends_at - now <= anti_snipe_window_seconds` and `extension_count < max_extensions`, extend `ends_at = GREATEST(ends_at, now) + make_interval(secs => anti_snipe_extend_seconds)` and increment `extension_count`.
-- **Transactional Outbox:** Never publish to Redis or send an email/webhook directly from an HTTP/gRPC handler before `COMMIT`. Always write `outbox_events` in the same SQL transaction and emit `NOTIFY outbox_wakeup` upon commit.
+- **Timeouts:** Every PostgreSQL transaction sets `SET LOCAL lock_timeout = '2s'` and `SET LOCAL statement_timeout = '5s'`.
+- **Escrow Invariant:** `available_cents >= 0`, `locked_cents >= 0`, and every wallet mutation inserts a matching double-entry `wallet_ledger` row.
+- **Anti-Sniping Rule:** Evaluated inside `PlaceBidTx` using PostgreSQL `NOW()` — if `ends_at - now <= anti_snipe_window_seconds` and `extension_count < max_extensions`, extends `ends_at` by `anti_snipe_extend_seconds` and increments `extension_count`.
+- **Transactional Outbox:** `outbox_events` and `notifications` are written inside the bid/settlement SQL transaction and signaled via `pg_notify('outbox_wakeup', '')` on commit.
 
 ## Security Invariants
-- Use `pgx` parameterized queries ONLY; string concatenation in SQL is forbidden.
-- Connect to PostgreSQL as the least-privilege `bidpulse_app` role at runtime (never superuser). Enforce TLS/mTLS in production.
+- Use `pgx/v5` parameterized queries ONLY; string concatenation in SQL is forbidden.
+- Runtime connects as least-privilege `bidpulse_app` role (never superuser). Enforce TLS/mTLS in production.
 - Never log passwords, session tokens, CSRF tokens, WS tickets, or full webhook secrets in `slog`.
 - Enforce RBAC (`admin` vs `bidder` vs `bot`) and resource ownership checks (`user_id == session.UserID`) right before data access.
-- Never hardcode or provide literal fallback secrets for HMAC/signing/encryption keys.
-- Tests MUST bind HTTP/gRPC listeners to `127.0.0.1` only.
+- Bind local/test listeners strictly to `127.0.0.1` or `bufconn`.
 
-## Local Commands (Active from Level 2+)
-- `go test -race -v ./...`
-- `go vet ./...`
-- `golangci-lint run ./...`
+## Build, Lint & Test Commands
+- **Build:** `cd services/core-go && go build ./cmd/core-go`
+- **Vet:** `cd services/core-go && go vet ./...`
+- **Unit & Concurrency Race Suite:** `cd services/core-go && go test -race -v -count=1 ./...`
+- **PostgreSQL Integration Suite (optional when DB is running):** `TEST_DATABASE_URL="postgres://..." go test -race -v ./internal/repository/postgres`
+- **Docker Build (repo root context):** `docker build -f services/core-go/Dockerfile -t bidpulse/core-go:local .`
 
 ## Forbidden Boundaries
 - **DO NOT** import `services/bot-fleet` or reference `apps/web` / `services/realtime-elixir` code.
