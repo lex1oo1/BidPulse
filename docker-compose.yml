@@ -1,0 +1,199 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: bidpulse-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-bidpulse}
+      POSTGRES_USER: ${POSTGRES_USER:-bidpulse_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - bidpulse_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    image: postgres:16-alpine
+    container_name: bidpulse-migrate
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-bidpulse_owner}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@postgres:5432/${POSTGRES_DB:-bidpulse}?sslmode=disable
+      BIDPULSE_APP_DB_PASSWORD: ${BIDPULSE_APP_DB_PASSWORD:?BIDPULSE_APP_DB_PASSWORD must be set in .env}
+      MIGRATIONS_DIR: /migrations
+    volumes:
+      - ./infra/migrations:/migrations:ro
+      - ./infra/scripts/run-migrations.sh:/run-migrations.sh:ro
+    entrypoint: ["/bin/sh", "/run-migrations.sh"]
+    restart: "no"
+
+  redis:
+    image: redis:7-alpine
+    container_name: bidpulse-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - bidpulse_redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env} redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:v1.20
+    container_name: bidpulse-mailpit
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  core-go:
+    build:
+      context: .
+      dockerfile: services/core-go/Dockerfile
+    container_name: bidpulse-core-go
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      HTTP_ADDR: 0.0.0.0:8080
+      GRPC_ADDR: 0.0.0.0:9090
+      METRICS_ADDR: 0.0.0.0:9100
+      DATABASE_URL: postgres://bidpulse_app:${BIDPULSE_APP_DB_PASSWORD:?BIDPULSE_APP_DB_PASSWORD must be set in .env}@postgres:5432/${POSTGRES_DB:-bidpulse}?sslmode=disable
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_FROM: noreply@bidpulse.local
+      BOT_FLEET_URL: http://bot-fleet:8090
+      BOT_FLEET_TOKEN: ${BOT_FLEET_TOKEN:?BOT_FLEET_TOKEN must be set in .env}
+      ALLOWED_ORIGINS: http://127.0.0.1:3000,http://localhost:3000
+      SESSION_HASH_PEPPER: ${SESSION_HASH_PEPPER:?SESSION_HASH_PEPPER must be set in .env}
+      WEBHOOK_ENCRYPTION_KEY: ${WEBHOOK_ENCRYPTION_KEY:?WEBHOOK_ENCRYPTION_KEY must be set in .env}
+      INITIAL_VIRTUAL_BALANCE_CENTS: ${INITIAL_VIRTUAL_BALANCE_CENTS:-1000000}
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:50051:9090"
+      - "127.0.0.1:9100:9100"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  realtime-elixir:
+    build:
+      context: .
+      dockerfile: services/realtime-elixir/Dockerfile
+    container_name: bidpulse-realtime-elixir
+    restart: unless-stopped
+    depends_on:
+      core-go:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      HTTP_HOST: 0.0.0.0
+      HTTP_PORT: "4000"
+      CORE_GRPC_ADDR: core-go:9090
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
+      ALLOWED_ORIGINS: http://127.0.0.1:3000,http://localhost:3000
+      SECRET_KEY_BASE: ${SECRET_KEY_BASE:?SECRET_KEY_BASE must be set in .env}
+    ports:
+      - "127.0.0.1:4000:4000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  bot-fleet:
+    build:
+      context: .
+      dockerfile: services/bot-fleet/Dockerfile
+    container_name: bidpulse-bot-fleet
+    restart: unless-stopped
+    depends_on:
+      core-go:
+        condition: service_healthy
+      realtime-elixir:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      CORE_API_URL: http://core-go:8080
+      REALTIME_WS_URL: ws://realtime-elixir:4000/socket/websocket
+      CONTROL_ADDR: 0.0.0.0:8090
+      METRICS_ADDR: 0.0.0.0:9102
+      BOT_FLEET_TOKEN: ${BOT_FLEET_TOKEN:?BOT_FLEET_TOKEN must be set in .env}
+      DEMO_ADMIN_EMAIL: ${DEMO_ADMIN_EMAIL:-admin@bidpulse.local}
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-}
+    ports:
+      - "127.0.0.1:8090:8090"
+      - "127.0.0.1:9102:9102"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8090/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_REALTIME_WS_URL: ws://127.0.0.1:4000/socket/websocket
+    container_name: bidpulse-web
+    restart: unless-stopped
+    depends_on:
+      core-go:
+        condition: service_healthy
+      realtime-elixir:
+        condition: service_healthy
+    environment:
+      CORE_API_URL: http://core-go:8080
+      NEXT_PUBLIC_REALTIME_WS_URL: ws://127.0.0.1:4000/socket/websocket
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: bidpulse-prometheus
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./infra/prometheus/prometheus.docker.yml:/etc/prometheus/prometheus.yml:ro
+      - bidpulse_promdata:/prometheus
+
+volumes:
+  bidpulse_pgdata:
+  bidpulse_redisdata:
+  bidpulse_promdata:
