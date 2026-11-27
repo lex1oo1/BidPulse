@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -20,11 +22,16 @@ import (
 )
 
 func main() {
+	healthcheckURL := flag.String("healthcheck", "", "run HTTP GET health probe against a loopback URL and exit")
 	autoStart := flag.Bool("auto-start", false, "automatically start Demo Mode on startup")
 	auctionCount := flag.Int("auctions", 3, "number of auctions to seed on auto-start")
 	botCount := flag.Int("bots", 6, "number of bot workers on auto-start")
 	paceFlag := flag.String("pace", "normal", "demo pace: slow, normal, or intense")
 	flag.Parse()
+
+	if *healthcheckURL != "" {
+		os.Exit(runHealthcheck(*healthcheckURL))
+	}
 
 	logger := observability.NewLogger(os.Stdout, slog.LevelInfo)
 	cfg, err := config.Load(logger)
@@ -96,4 +103,36 @@ func main() {
 	_ = apiServer.Shutdown(shutdownCtx)
 	_ = metricsServer.Shutdown(shutdownCtx)
 	logger.Info("bot-fleet shutdown complete")
+}
+
+func runHealthcheck(rawURL string) int {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return 1
+	}
+	host := parsed.Hostname()
+	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+		return 1
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+	if err != nil {
+		return 1
+	}
+
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 1
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return 0
+	}
+	return 1
 }
