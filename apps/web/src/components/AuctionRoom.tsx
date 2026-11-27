@@ -5,8 +5,10 @@ import Link from "next/link";
 import { apiClient } from "@/lib/api-client";
 import {
   computeRemainingMs,
-  formatCountdown,
+  DEFAULT_AUCTION_DESCRIPTION,
+  formatAuctionStatus,
   formatMoney,
+  formatTimeRemaining,
   type Auction,
   type AuctionExtendedEvent,
   type AuctionSettledEvent,
@@ -152,12 +154,12 @@ export function AuctionRoom({ auctionId }: { auctionId: string }) {
       setSnapshot((prev) =>
         prev
           ? {
-              ...prev,
-              status: ev.status,
-              current_price_cents: ev.final_price_cents,
-              bid_count: ev.total_bids,
-              version: ev.version,
-            }
+            ...prev,
+            status: ev.status,
+            current_price_cents: ev.final_price_cents,
+            bid_count: ev.total_bids,
+            version: ev.version,
+          }
           : prev
       );
       void refreshWallet();
@@ -252,7 +254,7 @@ export function AuctionRoom({ auctionId }: { auctionId: string }) {
               status === "ACTIVE" ? "bp-badge bp-badge-active" : "bp-badge bp-badge-warn"
             }
           >
-            {status}
+            {formatAuctionStatus(status)}
           </span>
         </div>
       </div>
@@ -276,7 +278,14 @@ export function AuctionRoom({ auctionId }: { auctionId: string }) {
       <div className="bp-grid-2">
         <div className="bp-card bp-stack">
           <h1>{snapshot?.title ?? auction?.title ?? "Loading auction..."}</h1>
-          <p className="bp-muted">{auction?.description ?? ""}</p>
+          {auction?.condition ? (
+            <div>
+              <span className="bp-badge">Condition: {auction.condition}</span>
+            </div>
+          ) : null}
+          <p className="bp-muted">
+            {auction ? auction.description || DEFAULT_AUCTION_DESCRIPTION : ""}
+          </p>
 
           <div className="bp-between">
             <div>
@@ -286,7 +295,7 @@ export function AuctionRoom({ auctionId }: { auctionId: string }) {
             <div>
               <span className="bp-label">Time Remaining</span>
               <div className="bp-timer">
-                {status === "ACTIVE" ? formatCountdown(remainingMs) : status}
+                {formatTimeRemaining(status, remainingMs)}
               </div>
             </div>
           </div>
@@ -298,7 +307,7 @@ export function AuctionRoom({ auctionId }: { auctionId: string }) {
               {highBidderId === user?.user_id
                 ? "You are leading"
                 : snapshot?.current_high_bidder_display_name ||
-                  (highBidderId ? "Another bidder" : "No bids yet")}
+                (highBidderId ? "Another bidder" : "No bids yet")}
             </span>
           </div>
 
@@ -360,7 +369,9 @@ export function AuctionRoom({ auctionId }: { auctionId: string }) {
               </form>
             </div>
           ) : (
-            <div className="bp-alert">Bidding is closed ({status}).</div>
+            <div className="bp-alert">
+              Bidding is closed ({formatAuctionStatus(status)}).
+            </div>
           )}
         </div>
 

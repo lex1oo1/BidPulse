@@ -3,8 +3,11 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { apiClient } from "@/lib/api-client";
 import {
+  AUCTION_CONDITIONS,
+  formatAuctionStatus,
   formatMoney,
   type Auction,
+  type AuctionCondition,
   type AuditLogEntry,
   type DemoStatus,
 } from "@/lib/contracts";
@@ -23,6 +26,7 @@ export function AdminPanel() {
   // Create auction form
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [condition, setCondition] = useState<"" | AuctionCondition>("");
   const [startingDollars, setStartingDollars] = useState("25.00");
   const [incrementDollars, setIncrementDollars] = useState("5.00");
   const [durationMinutes, setDurationMinutes] = useState("10");
@@ -70,7 +74,7 @@ export function AdminPanel() {
       void apiClient
         .demoStatus()
         .then(setDemoStatus)
-        .catch(() => {});
+        .catch(() => { });
     }, 3000);
     return () => clearInterval(timer);
   }, [user]);
@@ -90,6 +94,10 @@ export function AdminPanel() {
   const handleCreateAuction = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+    if (!condition) {
+      setFeedback({ kind: "error", text: "Please select an item condition." });
+      return;
+    }
     const startMs = Date.now();
     const durationMs = Math.max(1, Number.parseInt(durationMinutes, 10) || 10) * 60_000;
     try {
@@ -97,6 +105,7 @@ export function AdminPanel() {
         {
           title,
           description,
+          condition,
           currency: "USD",
           starting_price_cents: Math.round(Number.parseFloat(startingDollars) * 100),
           min_increment_cents: Math.round(Number.parseFloat(incrementDollars) * 100),
@@ -110,6 +119,7 @@ export function AdminPanel() {
       );
       setTitle("");
       setDescription("");
+      setCondition("");
       setFeedback({ kind: "success", text: "Auction created." });
       await loadAdminData();
     } catch (err) {
@@ -206,12 +216,38 @@ export function AdminPanel() {
             />
           </div>
           <div>
-            <label className="bp-label" htmlFor="auction-desc">
-              Description
-            </label>
+              <label className="bp-label" htmlFor="auction-condition">
+                Condition
+              </label>
+              <select
+                id="auction-condition"
+                required
+                className="bp-select"
+                value={condition}
+                onChange={(e) => setCondition(e.target.value as "" | AuctionCondition)}
+              >
+                <option value="" disabled>
+                  Select condition...
+                </option>
+                {AUCTION_CONDITIONS.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+          </div>
+          <div>
+            <div className="bp-between">
+              <label className="bp-label" htmlFor="auction-desc">
+                Description
+              </label>
+              <span className="bp-muted">{description.length}/200</span>
+            </div>
             <textarea
               id="auction-desc"
               rows={2}
+              maxLength={200}
+              placeholder="No description provided"
               className="bp-textarea"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -368,7 +404,7 @@ export function AdminPanel() {
             {auctions.map((a) => (
               <tr key={a.id}>
                 <td>{a.title}</td>
-                <td>{a.status}</td>
+                <td>{formatAuctionStatus(a.status)}</td>
                 <td>{formatMoney(a.current_price_cents, a.currency)}</td>
                 <td>{a.bid_count}</td>
                 <td>
