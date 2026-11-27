@@ -21,6 +21,8 @@ type AuthResponse struct {
 type Auction struct {
 	ID                  string `json:"id"`
 	Title               string `json:"title"`
+	Description         string `json:"description"`
+	Condition           string `json:"condition"`
 	Currency            string `json:"currency"`
 	StartingPriceCents  int64  `json:"starting_price_cents"`
 	MinIncrementCents   int64  `json:"min_increment_cents"`
@@ -36,6 +38,7 @@ type Auction struct {
 type CreateAuctionRequest struct {
 	Title                  string `json:"title"`
 	Description            string `json:"description"`
+	Condition              string `json:"condition"`
 	Currency               string `json:"currency"`
 	StartingPriceCents     int64  `json:"starting_price_cents"`
 	MinIncrementCents      int64  `json:"min_increment_cents"`
