@@ -109,6 +109,14 @@ var catalogTitles = []string{
 	"IWC Portugieser Chronograph Watch",
 }
 
+var catalogConditions = []string{
+	"Excellent",
+	"Mint/ Like new",
+	"Good",
+	"Fair",
+	"For Parts / Not Working",
+}
+
 func New(cfg config.Config, logger *slog.Logger, metrics *observability.Metrics) *Orchestrator {
 	var raw [20]byte
 	if cfg.BotFleetToken != "" {
@@ -326,6 +334,7 @@ func (o *Orchestrator) seedAuctions(ctx context.Context, adminRest *client.RESTC
 		a, err := adminRest.CreateAuction(ctx, client.CreateAuctionRequest{
 			Title:                  title,
 			Description:            "Automated Demo Mode auction with live bot competition",
+			Condition:              catalogConditions[i%len(catalogConditions)],
 			Currency:               "USD",
 			StartingPriceCents:     startPrice,
 			MinIncrementCents:      minInc,
