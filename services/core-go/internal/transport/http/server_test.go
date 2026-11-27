@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -111,7 +112,7 @@ func TestHTTPAuthCookieCSRFAndRBAC(t *testing.T) {
 	_ = ticketResp.Body.Close()
 
 	// Bidder attempting admin route -> 403
-	adminPayload := `{"title":"Admin Item","currency":"USD","starting_price_cents":1000,"min_increment_cents":100,"starts_at":"2026-11-26T00:00:00Z","ends_at":"2026-12-26T00:00:00Z"}`
+	adminPayload := `{"title":"Admin Item","condition":"Good","currency":"USD","starting_price_cents":1000,"min_increment_cents":100,"starts_at":"2026-11-26T00:00:00Z","ends_at":"2026-12-26T00:00:00Z"}`
 	reqAdmin, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/admin/auctions", strings.NewReader(adminPayload))
 	reqAdmin.AddCookie(sessionCookie)
 	reqAdmin.Header.Set(httptransport.CSRFHeaderName, csrf)
@@ -168,7 +169,40 @@ func TestHTTPAuthCookieCSRFAndRBAC(t *testing.T) {
 	if createResp.StatusCode != http.StatusCreated {
 		t.Fatalf("expected 201 admin create auction, got %d", createResp.StatusCode)
 	}
+	var createdAuction map[string]any
+	_ = json.NewDecoder(createResp.Body).Decode(&createdAuction)
 	_ = createResp.Body.Close()
+	if createdAuction["description"] != domain.DefaultAuctionDescription {
+		t.Fatalf("expected default description %q, got %v", domain.DefaultAuctionDescription, createdAuction["description"])
+	}
+	if createdAuction["condition"] != string(domain.ConditionGood) {
+		t.Fatalf("expected condition Good, got %v", createdAuction["condition"])
+	}
+
+	// Missing/invalid condition -> 400
+	badCondPayload := `{"title":"Bad Cond","condition":"Broken","currency":"USD","starting_price_cents":1000,"min_increment_cents":100,"starts_at":"2026-11-26T00:00:00Z","ends_at":"2026-12-26T00:00:00Z"}`
+	reqBadCond, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/admin/auctions", strings.NewReader(badCondPayload))
+	reqBadCond.AddCookie(adminCookie)
+	reqBadCond.Header.Set(httptransport.CSRFHeaderName, adminBody["csrf_token"].(string))
+	reqBadCond.Header.Set("Idempotency-Key", "admin-create-test-key-0003")
+	badCondResp, _ := http.DefaultClient.Do(reqBadCond)
+	if badCondResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid condition, got %d", badCondResp.StatusCode)
+	}
+	_ = badCondResp.Body.Close()
+
+	// Description > 200 chars -> 400
+	longDesc := strings.Repeat("a", 201)
+	longDescPayload := fmt.Sprintf(`{"title":"Long Desc","description":%q,"condition":"Fair","currency":"USD","starting_price_cents":1000,"min_increment_cents":100,"starts_at":"2026-11-26T00:00:00Z","ends_at":"2026-12-26T00:00:00Z"}`, longDesc)
+	reqLongDesc, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/admin/auctions", strings.NewReader(longDescPayload))
+	reqLongDesc.AddCookie(adminCookie)
+	reqLongDesc.Header.Set(httptransport.CSRFHeaderName, adminBody["csrf_token"].(string))
+	reqLongDesc.Header.Set("Idempotency-Key", "admin-create-test-key-0004")
+	longDescResp, _ := http.DefaultClient.Do(reqLongDesc)
+	if longDescResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for >200 char description, got %d", longDescResp.StatusCode)
+	}
+	_ = longDescResp.Body.Close()
 
 	// Admin wallet deposit succeeds (200), bidder wallet deposit forbidden (403)
 	bidderID := regBody["user_id"].(string)
@@ -195,7 +229,7 @@ func TestHTTPNotificationOwnershipAndRateLimit(t *testing.T) {
 
 	now := time.Now().UTC()
 	a, _ := auctions.CreateAuction(ctx, domain.CreateAuctionInput{
-		SellerID: seller.User.ID, Title: "Notif Auction", Currency: "USD",
+		SellerID: seller.User.ID, Title: "Notif Auction", Condition: domain.ConditionGood, Currency: "USD",
 		StartingPriceCents: 1_000, MinIncrementCents: 100, StartsAt: now.Add(-time.Minute), EndsAt: now.Add(time.Hour),
 		IdempotencyKey: "notif-auction-key-00001",
 	})

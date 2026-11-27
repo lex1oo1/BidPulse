@@ -14,6 +14,7 @@ import (
 type createAuctionRequest struct {
 	Title                  string  `json:"title"`
 	Description            string  `json:"description"`
+	Condition              string  `json:"condition"`
 	Currency               string  `json:"currency"`
 	StartingPriceCents     int64   `json:"starting_price_cents"`
 	MinIncrementCents      int64   `json:"min_increment_cents"`
@@ -70,6 +71,7 @@ func (s *HTTPServer) handleAdminCreateAuction(w http.ResponseWriter, r *http.Req
 		SellerID:               authCtx.User.ID,
 		Title:                  req.Title,
 		Description:            req.Description,
+		Condition:              domain.AuctionCondition(req.Condition),
 		Currency:               req.Currency,
 		StartingPriceCents:     req.StartingPriceCents,
 		MinIncrementCents:      req.MinIncrementCents,

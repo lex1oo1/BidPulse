@@ -57,7 +57,7 @@ func TestPostgresConcurrentBiddingIntegration(t *testing.T) {
 
 	now := time.Now().UTC()
 	auction, err := store.Create(ctx, domain.CreateAuctionInput{
-		SellerID: seller.ID, Title: "PG Lock Test Auction", Currency: "USD",
+		SellerID: seller.ID, Title: "PG Lock Test Auction", Description: "No description provided", Condition: domain.ConditionGood, Currency: "USD",
 		StartingPriceCents: 1_000, MinIncrementCents: 100,
 		StartsAt: now.Add(-time.Minute), EndsAt: now.Add(5 * time.Minute),
 		AntiSnipeWindowSeconds: 10, AntiSnipeExtendSeconds: 15, MaxExtensions: 10,

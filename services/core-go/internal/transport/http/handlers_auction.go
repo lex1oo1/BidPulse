@@ -99,6 +99,7 @@ func serializeAuction(a domain.Auction) map[string]any {
 		"seller_id":              a.SellerID.String(),
 		"title":                  a.Title,
 		"description":            a.Description,
+		"condition":              a.Condition,
 		"currency":               a.Currency,
 		"starting_price_cents":   a.StartingPriceCents,
 		"min_increment_cents":    a.MinIncrementCents,
