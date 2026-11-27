@@ -94,7 +94,7 @@ services:
       - "127.0.0.1:50051:9090"
       - "127.0.0.1:9100:9100"
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/readyz"]
+      test: ["CMD", "/app/core-go", "-healthcheck", "http://127.0.0.1:8080/readyz"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -151,7 +151,7 @@ services:
       - "127.0.0.1:8090:8090"
       - "127.0.0.1:9102:9102"
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8090/healthz"]
+      test: ["CMD", "/app/bot-fleet", "-healthcheck", "http://127.0.0.1:8090/healthz"]
       interval: 10s
       timeout: 5s
       retries: 5
