@@ -1,5 +1,6 @@
 import type {
   Auction,
+  AuctionCondition,
   AuditLogEntry,
   AuthUser,
   Bid,
@@ -163,6 +164,7 @@ export const apiClient = {
     payload: {
       title: string;
       description: string;
+      condition: AuctionCondition;
       currency: string;
       starting_price_cents: number;
       min_increment_cents: number;

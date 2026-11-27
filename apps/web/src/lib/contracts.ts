@@ -1,5 +1,17 @@
 export type UserRole = "bidder" | "admin" | "bot";
 
+export const AUCTION_CONDITIONS = [
+  "For Parts / Not Working",
+  "Fair",
+  "Good",
+  "Excellent",
+  "Mint/ Like new",
+] as const;
+
+export type AuctionCondition = (typeof AUCTION_CONDITIONS)[number];
+
+export const DEFAULT_AUCTION_DESCRIPTION = "No description provided";
+
 export type AuctionStatus =
   | "DRAFT"
   | "SCHEDULED"
@@ -34,6 +46,7 @@ export interface Auction {
   seller_id: string;
   title: string;
   description: string;
+  condition: AuctionCondition;
   currency: string;
   starting_price_cents: number;
   min_increment_cents: number;
@@ -246,4 +259,36 @@ export function formatCountdown(remainingMs: number): string {
     return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
   }
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+export function formatAuctionStatus(status: AuctionStatus): string {
+  switch (status) {
+    case "ACTIVE":
+      return "Active";
+    case "SCHEDULED":
+      return "Scheduled";
+    case "DRAFT":
+      return "Draft";
+    case "SETTLING":
+      return "Settling";
+    case "SETTLED":
+      return "Settled";
+    case "NO_BIDS":
+      return "No Bids";
+    case "CANCELLED":
+      return "Cancelled";
+  }
+}
+
+export function formatTimeRemaining(status: AuctionStatus, remainingMs: number): string {
+  if (status === "ACTIVE") {
+    return remainingMs > 0 ? formatCountdown(remainingMs) : "Ended";
+  }
+  if (status === "SCHEDULED") {
+    return "Not started";
+  }
+  if (status === "DRAFT") {
+    return "Draft";
+  }
+  return "Ended";
 }

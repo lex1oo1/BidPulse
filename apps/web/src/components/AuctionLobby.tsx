@@ -5,8 +5,9 @@ import Link from "next/link";
 import { apiClient } from "@/lib/api-client";
 import {
   computeRemainingMs,
-  formatCountdown,
+  formatAuctionStatus,
   formatMoney,
+  formatTimeRemaining,
   type Auction,
   type AuctionStatus,
 } from "@/lib/contracts";
@@ -147,18 +148,17 @@ export function AuctionLobby() {
                       a.status === "ACTIVE" ? "bp-badge bp-badge-active" : "bp-badge"
                     }
                   >
-                    {a.status}
+                    {formatAuctionStatus(a.status)}
                   </span>
                   <span className="bp-muted">{a.bid_count} bids</span>
                 </div>
                 <h2>{a.title}</h2>
-                <p className="bp-muted">{a.description || "Verified listing"}</p>
                 <div className="bp-between">
                   <span className="bp-price">
                     {formatMoney(a.current_price_cents, a.currency)}
                   </span>
                   <span className="bp-timer">
-                    {a.status === "ACTIVE" ? formatCountdown(remMs) : a.status}
+                    {formatTimeRemaining(a.status, remMs)}
                   </span>
                 </div>
                 <Link href={`/auctions/${a.id}`} className="bp-btn">
