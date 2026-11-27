@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
@@ -81,7 +82,7 @@ func (s *ControlServer) handleStart(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "INVALID_JSON", "message": "invalid request body"})
 		return
 	}
-	status, err := s.orch.Start(r.Context(), req)
+	status, err := s.orch.Start(context.WithoutCancel(r.Context()), req)
 	if err != nil {
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "DEMO_START_FAILED", "message": err.Error()})
 		return

@@ -28,6 +28,8 @@ type PhoenixClient struct {
 	conn    *websocket.Conn
 
 	refSeq     atomic.Int64
+	joinMu     sync.Mutex
+	joinRefs   map[string]string
 	pendingMu  sync.Mutex
 	pending    map[string]chan json.RawMessage
 	eventsCh   chan PhoenixEvent
@@ -39,6 +41,7 @@ func NewPhoenixClient(wsURL string, rest *RESTClient) *PhoenixClient {
 	return &PhoenixClient{
 		wsURL:    wsURL,
 		rest:     rest,
+		joinRefs: make(map[string]string),
 		pending:  make(map[string]chan json.RawMessage),
 		eventsCh: make(chan PhoenixEvent, 64),
 		doneCh:   make(chan struct{}),
@@ -83,12 +86,22 @@ func (p *PhoenixClient) Connect(ctx context.Context) error {
 
 func (p *PhoenixClient) Join(ctx context.Context, topic string) (json.RawMessage, error) {
 	ref := p.nextRef()
-	return p.call(ctx, ref, ref, topic, "phx_join", map[string]any{})
+	resp, err := p.call(ctx, ref, ref, topic, "phx_join", map[string]any{})
+	if err == nil {
+		p.joinMu.Lock()
+		p.joinRefs[topic] = ref
+		p.joinMu.Unlock()
+	}
+	return resp, err
 }
 
 func (p *PhoenixClient) PlaceBid(ctx context.Context, auctionID string, amountCents int64, idempotencyKey string) (json.RawMessage, error) {
 	ref := p.nextRef()
-	return p.call(ctx, "", ref, "auction:"+auctionID, "place_bid", map[string]any{
+	topic := "auction:" + auctionID
+	p.joinMu.Lock()
+	joinRef := p.joinRefs[topic]
+	p.joinMu.Unlock()
+	return p.call(ctx, joinRef, ref, topic, "place_bid", map[string]any{
 		"amount_cents":    amountCents,
 		"idempotency_key": idempotencyKey,
 	})
