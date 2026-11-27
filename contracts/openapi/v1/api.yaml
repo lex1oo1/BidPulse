@@ -573,6 +573,8 @@ components:
         - id
         - seller_id
         - title
+        - description
+        - condition
         - currency
         - starting_price_cents
         - min_increment_cents
@@ -597,6 +599,16 @@ components:
           type: string
         description:
           type: string
+          maxLength: 200
+          default: "No description provided"
+        condition:
+          type: string
+          enum:
+            - "For Parts / Not Working"
+            - "Fair"
+            - "Good"
+            - "Excellent"
+            - "Mint/ Like new"
         currency:
           type: string
           pattern: "^[A-Z]{3}$"
@@ -636,6 +648,7 @@ components:
       additionalProperties: false
       required:
         - title
+        - condition
         - currency
         - starting_price_cents
         - min_increment_cents
@@ -648,7 +661,16 @@ components:
           maxLength: 200
         description:
           type: string
-          maxLength: 4000
+          maxLength: 200
+          default: "No description provided"
+        condition:
+          type: string
+          enum:
+            - "For Parts / Not Working"
+            - "Fair"
+            - "Good"
+            - "Excellent"
+            - "Mint/ Like new"
         currency:
           type: string
           pattern: "^[A-Z]{3}$"
