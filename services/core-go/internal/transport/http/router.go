@@ -11,40 +11,40 @@ import (
 )
 
 type HTTPServer struct {
-	auth           *service.AuthService
-	auctions       *service.AuctionService
-	wallets        *service.WalletService
-	notifications  *service.NotificationService
-	audits         *service.AuditService
-	dbPinger       repository.Pinger
-	redisPinger    repository.Pinger
-	botFleetURL            string
-	botFleetToken          string
-	botHTTPClient          *http.Client
-	allowedOrigins         []string
-	initialBalanceCents    int64
-	limiter                *RateLimiter
-	logger                 *slog.Logger
-	metrics                *observability.Metrics
-	handler                http.Handler
+	auth                *service.AuthService
+	auctions            *service.AuctionService
+	wallets             *service.WalletService
+	notifications       *service.NotificationService
+	audits              *service.AuditService
+	dbPinger            repository.Pinger
+	redisPinger         repository.Pinger
+	botFleetURL         string
+	botFleetToken       string
+	botHTTPClient       *http.Client
+	allowedOrigins      []string
+	initialBalanceCents int64
+	limiter             *RateLimiter
+	logger              *slog.Logger
+	metrics             *observability.Metrics
+	handler             http.Handler
 }
 
 type ServerDeps struct {
-	Auth                   *service.AuthService
-	Auctions               *service.AuctionService
-	Wallets                *service.WalletService
-	Notifications          *service.NotificationService
-	Audits                 *service.AuditService
-	DBPinger               repository.Pinger
-	RedisPinger            repository.Pinger
-	BotFleetURL            string
-	BotFleetToken          string
-	AllowedOrigins         []string
-	InitialBalanceCents    int64
-	RateLimitRPS           float64
-	RateLimitBurst         int
-	Logger                 *slog.Logger
-	Metrics                *observability.Metrics
+	Auth                *service.AuthService
+	Auctions            *service.AuctionService
+	Wallets             *service.WalletService
+	Notifications       *service.NotificationService
+	Audits              *service.AuditService
+	DBPinger            repository.Pinger
+	RedisPinger         repository.Pinger
+	BotFleetURL         string
+	BotFleetToken       string
+	AllowedOrigins      []string
+	InitialBalanceCents int64
+	RateLimitRPS        float64
+	RateLimitBurst      int
+	Logger              *slog.Logger
+	Metrics             *observability.Metrics
 }
 
 func NewHTTPServer(deps ServerDeps) *HTTPServer {
@@ -58,21 +58,21 @@ func NewHTTPServer(deps ServerDeps) *HTTPServer {
 	}
 
 	s := &HTTPServer{
-		auth:           deps.Auth,
-		auctions:       deps.Auctions,
-		wallets:        deps.Wallets,
-		notifications:  deps.Notifications,
-		audits:         deps.Audits,
-		dbPinger:       deps.DBPinger,
-		redisPinger:    deps.RedisPinger,
-		botFleetURL:    deps.BotFleetURL,
-		botFleetToken:  deps.BotFleetToken,
+		auth:                deps.Auth,
+		auctions:            deps.Auctions,
+		wallets:             deps.Wallets,
+		notifications:       deps.Notifications,
+		audits:              deps.Audits,
+		dbPinger:            deps.DBPinger,
+		redisPinger:         deps.RedisPinger,
+		botFleetURL:         deps.BotFleetURL,
+		botFleetToken:       deps.BotFleetToken,
 		botHTTPClient:       &http.Client{},
 		allowedOrigins:      deps.AllowedOrigins,
 		initialBalanceCents: deps.InitialBalanceCents,
 		limiter:             NewRateLimiter(rps, burst),
-		logger:         deps.Logger,
-		metrics:        deps.Metrics,
+		logger:              deps.Logger,
+		metrics:             deps.Metrics,
 	}
 
 	mux := http.NewServeMux()

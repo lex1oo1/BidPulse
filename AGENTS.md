@@ -105,3 +105,53 @@ Never modify wire payloads in a single service independently. Always follow this
 - **NEVER** let `services/realtime-elixir` accept a bid locally without synchronous `core-go` gRPC `PlaceBid` confirmation.
 - **NEVER** modify `infra/migrations/*.sql` after a migration has been committed and applied to shared environments — always create a new numbered migration pair.
 - **NEVER** bind Docker services or test servers to `0.0.0.0` in local/test configurations, and NEVER commit `.env` files or secrets.
+
+---
+
+## Code Quality, Linting & Best Practices
+
+> **Completion Gate (Mandatory):** **A task is only considered complete after all applicable verification commands below run and pass without errors.** Never skip checks after editing `.go`, `.ex`, or `.exs` files.
+
+### Go (`services/core-go`, `services/bot-fleet`)
+- **Mandatory Idioms:**
+  - **Explicit Error Handling:** Never ignore returned errors with `_`; wrap and propagate errors with meaningful context (`fmt.Errorf("...: %w", err)`).
+  - **Context Propagation:** Pass `context.Context` as the first parameter in all I/O, database, gRPC, and network functions.
+  - **Goroutine Lifecycle Safety:** Prevent goroutine leaks by tying every background goroutine to a cancellable `context.Context`, bounded worker pools, and deterministic shutdown (`sync.WaitGroup` / done channels).
+  - **Resource Cleanup:** Always close resources promptly with `defer` (HTTP response bodies, DB rows/transactions/pools, files, listeners, and `time.Ticker`s).
+  - **Minimal Global State:** Avoid package-level mutable state; inject dependencies explicitly via constructors and config structs.
+- **Linter Configurations:** Service-specific rules live in [`services/core-go/.golangci.yml`](services/core-go/.golangci.yml) and [`services/bot-fleet/.golangci.yml`](services/bot-fleet/.golangci.yml). Never hand-edit generated stubs under `contracts/gen/go/`.
+- **Mandatory Post-Edit Verification** *(run inside each modified Go module)*:
+  1. `gofmt -s -w .`
+  2. `go vet ./...`
+  3. `golangci-lint run ./...` *(when `golangci-lint` is installed in the environment)*
+  4. `go test -race ./...`
+
+### Elixir (`services/realtime-elixir`)
+- **Mandatory Idioms:**
+  - **Pattern Matching Over Nesting:** Prefer idiomatic pattern matching in function heads, `case`, and `with` clauses over nested `if`/`cond` blocks.
+  - **Clean Pipelines:** Start `|>` pipelines from raw data and chain small, single-purpose transformations.
+  - **OTP Architecture:** Separate pure functional domain logic from OTP process boundaries (`GenServer`, `DynamicSupervisor`, `Supervisor`, `Registry`) and keep callbacks non-blocking.
+  - **"Let It Crash":** Rely on OTP supervision trees and `:transient`/`:permanent` restart strategies rather than wrapping normal control flow in defensive `try/rescue` blocks.
+- **Formatter & Linter Configurations:** Governed by [`services/realtime-elixir/.formatter.exs`](services/realtime-elixir/.formatter.exs) and [`services/realtime-elixir/.credo.exs`](services/realtime-elixir/.credo.exs) (`strict: true`). Never hand-edit generated bindings under `contracts/gen/elixir/`.
+- **Mandatory Post-Edit Verification** *(run inside `services/realtime-elixir/`)*:
+  1. `mix format --check-formatted` *(run `mix format` first after edits)*
+  2. `mix compile --warnings-as-errors`
+  3. `mix credo --strict` *(when `credo` is configured in `mix.exs`)*
+  4. `mix test`
+
+### Logging Standards
+- **Logger Initialization & Output Formats:**
+  - **Go:** Standardize on `log/slog` via `internal/observability.NewLoggerWithOptions` (`LOG_LEVEL` defaulting to `info`; `LOG_FORMAT` defaulting to `json` in `production` and `text` in `development`/`test`). Set `slog.SetDefault(logger)` at startup.
+  - **Elixir:** Standardize on Elixir's built-in `Logger` configured with `RealtimeElixir.Observability.JsonFormatter` in `config.exs`/`prod.exs` (supporting `LOG_LEVEL` in `runtime.exs`), readable console `Logger.Formatter` in `dev.exs`, and `:phoenix, :filter_parameters` redaction.
+- **Context & Metadata Propagation:**
+  - **Go:** Always use contextual `slog` methods (`InfoContext`, `WarnContext`, `ErrorContext`, `DebugContext`) with `context.Context` and structured attributes (`slog.String`, `slog.Int64`, `slog.Duration`). Request middleware and gRPC interceptors automatically inject `trace_id` and `request_id` via `observability.WithTraceContext`.
+  - **Elixir:** Propagate structured metadata via `Logger.metadata/1` (`auction_id`, `user_id`, `request_id`, `trace_id`, `channel`) and per-call keyword metadata (`reason`, `channel`). Use lazy functions (`Logger.debug(fn -> ... end)`) for expensive debug formatting.
+  - **OTP Lifecycle Logging:** `GenServer`s MUST log abnormal `terminate/2` reasons (ignoring `:normal`, `:shutdown`, `{:shutdown, _}`) and unexpected `handle_info/2` messages with bounded `inspect/1` output and domain IDs (`auction_id`), without dumping full state structs or secrets.
+- **Forbidden Logging Patterns:**
+  - **NEVER** use `fmt.Print*`, `log.Print*`, `IO.puts`, `IO.inspect`, or `dbg/1` in application code.
+  - **NEVER** log secrets, passwords, session tokens, CSRF tokens, WS tickets, cookies, `DATABASE_URL` credentials, or raw PII; keep redaction lists (`sensitiveAttrKeys` in Go, `@scrubbed_keys` and `:filter_parameters` in Elixir) up to date.
+- **Log-Level Guidelines:**
+  - `debug`: High-frequency or verbose diagnostics (hydration details, socket/channel lifecycle), disabled in production by default.
+  - `info`: Service startup/shutdown, HTTP/gRPC request summaries, and significant state milestones.
+  - `warn` / `warning`: Recoverable/transient errors, rejected client auth/bids, reconnect retries, and unexpected OTP messages.
+  - `error`: Panic recoveries, exhausted retries, unhandled/abnormal process terminations, and unrecoverable infrastructure errors.

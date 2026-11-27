@@ -52,6 +52,8 @@ defmodule RealtimeElixir.Auctions.AuctionServer do
 
   @impl true
   def init(auction_id) do
+    Logger.metadata(auction_id: auction_id)
+
     state = %{
       auction_id: auction_id,
       hydrated: false,
@@ -129,6 +131,29 @@ defmodule RealtimeElixir.Auctions.AuctionServer do
   end
 
   def handle_info(:settle_tick, state), do: {:noreply, %{state | settle_ref: nil}}
+
+  def handle_info(msg, state) do
+    Logger.warning("AuctionServer received unexpected message",
+      auction_id: state.auction_id,
+      reason: inspect(msg)
+    )
+
+    {:noreply, state}
+  end
+
+  @impl true
+  def terminate(:normal, _state), do: :ok
+  def terminate(:shutdown, _state), do: :ok
+  def terminate({:shutdown, _}, _state), do: :ok
+
+  def terminate(reason, state) do
+    Logger.error("AuctionServer terminating abnormally",
+      auction_id: state.auction_id,
+      reason: inspect(reason)
+    )
+
+    :ok
+  end
 
   defp do_apply_bid_accepted(%{hydrated: false} = state, _event), do: {:noreply, state}
 
@@ -267,13 +292,19 @@ defmodule RealtimeElixir.Auctions.AuctionServer do
       backoff_ms = trunc(:math.pow(2, attempt - 1) * 500)
 
       Logger.warning(
-        "SettleAuction failed (attempt #{attempt}): #{inspect(reason)}; retrying in #{backoff_ms}ms"
+        "SettleAuction failed (attempt #{attempt}); retrying in #{backoff_ms}ms",
+        auction_id: state.auction_id,
+        reason: inspect(reason)
       )
 
       ref = Process.send_after(self(), :settle_tick, backoff_ms)
       %{state | settle_ref: ref, settle_attempts: attempt}
     else
-      Logger.error("SettleAuction exhausted retries: #{inspect(reason)}")
+      Logger.error("SettleAuction exhausted retries",
+        auction_id: state.auction_id,
+        reason: inspect(reason)
+      )
+
       %{state | settle_ref: nil}
     end
   end
@@ -281,11 +312,19 @@ defmodule RealtimeElixir.Auctions.AuctionServer do
   defp hydrate_from_core(state) do
     case CoreClient.get_auction_state(state.auction_id) do
       {:ok, snapshot} ->
+        Logger.debug(fn ->
+          "Hydrated auction state (status=#{snapshot.status}, version=#{snapshot.version})"
+        end)
+
         %{state | hydrated: true, snapshot: snapshot}
         |> schedule_timers()
 
       {:error, reason} ->
-        Logger.warning("Hydration failed for #{state.auction_id}: #{inspect(reason)}")
+        Logger.warning("Hydration failed",
+          auction_id: state.auction_id,
+          reason: inspect(reason)
+        )
+
         Process.send_after(self(), :retry_hydrate, @hydrate_retry_ms)
         state
     end

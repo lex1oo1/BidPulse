@@ -8,6 +8,19 @@ config :realtime_elixir, RealtimeElixirWeb.Endpoint,
 
 config :phoenix, :json_library, Jason
 
+config :phoenix, :filter_parameters, [
+  "password",
+  "token",
+  "ws_ticket",
+  "secret",
+  "csrf_token",
+  "authorization",
+  "cookie"
+]
+
+config :logger, :default_formatter,
+  metadata: [:request_id, :trace_id, :auction_id, :user_id, :channel, :reason, :mfa]
+
 config :logger, :default_handler, formatter: {RealtimeElixir.Observability.JsonFormatter, []}
 
 config :logger, level: :info

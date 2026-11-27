@@ -27,14 +27,14 @@ type PhoenixClient struct {
 	writeMu sync.Mutex
 	conn    *websocket.Conn
 
-	refSeq     atomic.Int64
-	joinMu     sync.Mutex
-	joinRefs   map[string]string
-	pendingMu  sync.Mutex
-	pending    map[string]chan json.RawMessage
-	eventsCh   chan PhoenixEvent
-	doneCh     chan struct{}
-	closeOnce  sync.Once
+	refSeq    atomic.Int64
+	joinMu    sync.Mutex
+	joinRefs  map[string]string
+	pendingMu sync.Mutex
+	pending   map[string]chan json.RawMessage
+	eventsCh  chan PhoenixEvent
+	doneCh    chan struct{}
+	closeOnce sync.Once
 }
 
 func NewPhoenixClient(wsURL string, rest *RESTClient) *PhoenixClient {

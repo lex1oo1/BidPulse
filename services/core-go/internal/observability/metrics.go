@@ -5,13 +5,13 @@ import (
 )
 
 type Metrics struct {
-	Registry                *prometheus.Registry
-	BidsTotal               *prometheus.CounterVec
-	BidLatencySeconds       prometheus.Histogram
-	OutboxPending           prometheus.Gauge
-	OutboxDeliveryAttempts  *prometheus.CounterVec
-	GRPCRequestDuration     *prometheus.HistogramVec
-	HTTPRequestsTotal       *prometheus.CounterVec
+	Registry               *prometheus.Registry
+	BidsTotal              *prometheus.CounterVec
+	BidLatencySeconds      prometheus.Histogram
+	OutboxPending          prometheus.Gauge
+	OutboxDeliveryAttempts *prometheus.CounterVec
+	GRPCRequestDuration    *prometheus.HistogramVec
+	HTTPRequestsTotal      *prometheus.CounterVec
 }
 
 func NewMetrics() *Metrics {

@@ -22,25 +22,25 @@ type idempotencyRecord struct {
 }
 
 type Store struct {
-	mu               sync.Mutex
-	usersByID        map[uuid.UUID]domain.User
-	usersByEmail     map[string]uuid.UUID
-	sessionsByHash   map[string]domain.UserSession
-	wallets          map[uuid.UUID]domain.Wallet
-	ledger           []domain.WalletLedgerEntry
-	ledgerKeys       map[string]struct{}
-	auctions         map[uuid.UUID]domain.Auction
-	bids             []domain.Bid
-	notifications    []domain.Notification
-	notifDedupe      map[string]struct{}
-	preferences      map[uuid.UUID]domain.NotificationPreferences
-	deliveries       []domain.NotificationDelivery
-	outbox           []domain.OutboxEvent
-	nextOutboxID     int64
-	auditLogs        []domain.AuditLog
-	nextAuditID      int64
-	idempotency      map[string]idempotencyRecord
-	clockOffset      time.Duration
+	mu             sync.Mutex
+	usersByID      map[uuid.UUID]domain.User
+	usersByEmail   map[string]uuid.UUID
+	sessionsByHash map[string]domain.UserSession
+	wallets        map[uuid.UUID]domain.Wallet
+	ledger         []domain.WalletLedgerEntry
+	ledgerKeys     map[string]struct{}
+	auctions       map[uuid.UUID]domain.Auction
+	bids           []domain.Bid
+	notifications  []domain.Notification
+	notifDedupe    map[string]struct{}
+	preferences    map[uuid.UUID]domain.NotificationPreferences
+	deliveries     []domain.NotificationDelivery
+	outbox         []domain.OutboxEvent
+	nextOutboxID   int64
+	auditLogs      []domain.AuditLog
+	nextAuditID    int64
+	idempotency    map[string]idempotencyRecord
+	clockOffset    time.Duration
 }
 
 func NewStore() *Store {

@@ -29,6 +29,11 @@ defmodule RealtimeElixir.Auctions.BootLoader do
     {:noreply, load_active_auctions(state)}
   end
 
+  def handle_info(msg, state) do
+    Logger.warning("BootLoader received unexpected message", reason: inspect(msg))
+    {:noreply, state}
+  end
+
   defp load_active_auctions(state) do
     case CoreClient.list_active_auctions(100) do
       {:ok, auctions} ->
@@ -40,7 +45,7 @@ defmodule RealtimeElixir.Auctions.BootLoader do
         %{state | loaded: true}
 
       {:error, reason} ->
-        Logger.warning("BootLoader failed to query active auctions: #{inspect(reason)}")
+        Logger.warning("BootLoader failed to query active auctions", reason: inspect(reason))
         Process.send_after(self(), :retry_load, @retry_delay_ms)
         state
     end

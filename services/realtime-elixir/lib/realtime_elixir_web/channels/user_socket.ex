@@ -14,6 +14,8 @@ defmodule RealtimeElixirWeb.UserSocket do
     case CoreClient.verify_session(ticket) do
       {:ok, %{valid: true, user_id: user_id, role: role, display_name: display_name}}
       when is_binary(user_id) and user_id != "" ->
+        Logger.metadata(user_id: user_id)
+        Logger.debug(fn -> "Authenticated WebSocket connection" end)
         :telemetry.execute([:bidpulse, :ws, :connections], %{delta: 1}, %{user_id: user_id})
 
         socket =

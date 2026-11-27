@@ -44,12 +44,20 @@ func main() {
 		os.Exit(runHealthcheck(*healthcheckURL))
 	}
 
-	logger := observability.NewLogger(os.Stdout, slog.LevelInfo)
+	logger := observability.NewLoggerWithOptions(os.Stdout, observability.LoggerOptions{
+		Level:  observability.ParseLevel(os.Getenv("LOG_LEVEL")),
+		Format: observability.DefaultFormatForEnv(os.Getenv("APP_ENV")),
+	})
 	cfg, err := config.Load(logger)
 	if err != nil {
 		logger.Error("failed to load configuration", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
+	logger = observability.NewLoggerWithOptions(os.Stdout, observability.LoggerOptions{
+		Level:  observability.ParseLevel(cfg.LogLevel),
+		Format: cfg.LogFormat,
+	})
+	slog.SetDefault(logger)
 
 	metrics := observability.NewMetrics()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -70,7 +78,7 @@ func main() {
 	if cfg.DatabaseURL != "" {
 		pool, err = postgres.NewPool(ctx, cfg.DatabaseURL)
 		if err != nil {
-			logger.Error("failed to connect to PostgreSQL", slog.String("error", err.Error()))
+			logger.ErrorContext(ctx, "failed to connect to PostgreSQL", slog.String("error", err.Error()))
 			os.Exit(1)
 		}
 		defer pool.Close()
@@ -84,9 +92,9 @@ func main() {
 		outboxRepo = pgStore
 		auditRepo = pgStore
 		dbPinger = pgStore
-		logger.Info("connected to PostgreSQL primary store")
+		logger.InfoContext(ctx, "connected to PostgreSQL primary store")
 	} else {
-		logger.Warn("DATABASE_URL not set in non-production mode; using in-memory store")
+		logger.WarnContext(ctx, "DATABASE_URL not set in non-production mode; using in-memory store")
 		memStore := memory.NewStore()
 		userRepo = memStore
 		walletRepo = memStore
@@ -110,14 +118,14 @@ func main() {
 			Password: cfg.RedisPassword,
 		})
 		if err := redisClient.Ping(ctx).Err(); err != nil {
-			logger.Error("failed to connect to Redis", slog.String("error", err.Error()))
+			logger.ErrorContext(ctx, "failed to connect to Redis", slog.String("error", err.Error()))
 			os.Exit(1)
 		}
 		defer func() { _ = redisClient.Close() }()
 		wsStore = security.NewRedisWSTicketStore(redisClient)
 		publisher = service.NewRedisPublisher(redisClient)
 		redisPing = &redisPinger{client: redisClient}
-		logger.Info("connected to Redis", slog.String("addr", cfg.RedisAddr))
+		logger.InfoContext(ctx, "connected to Redis", slog.String("addr", cfg.RedisAddr))
 	} else {
 		wsStore = security.NewMemoryWSTicketStore()
 	}
@@ -147,24 +155,24 @@ func main() {
 	grpcServer := grpctransport.NewGRPCServer(grpcHandler)
 	grpcListener, err := net.Listen("tcp", cfg.GRPCAddr)
 	if err != nil {
-		logger.Error("failed to bind gRPC listener", slog.String("addr", cfg.GRPCAddr), slog.String("error", err.Error()))
+		logger.ErrorContext(ctx, "failed to bind gRPC listener", slog.String("addr", cfg.GRPCAddr), slog.String("error", err.Error()))
 		os.Exit(1)
 	}
 
 	httpSrv := httptransport.NewHTTPServer(httptransport.ServerDeps{
-		Auth:           authSvc,
-		Auctions:       auctionSvc,
-		Wallets:        walletSvc,
-		Notifications:  notifSvc,
-		Audits:         auditSvc,
-		DBPinger:       dbPinger,
-		RedisPinger:    redisPing,
+		Auth:                authSvc,
+		Auctions:            auctionSvc,
+		Wallets:             walletSvc,
+		Notifications:       notifSvc,
+		Audits:              auditSvc,
+		DBPinger:            dbPinger,
+		RedisPinger:         redisPing,
 		BotFleetURL:         cfg.BotFleetURL,
 		BotFleetToken:       cfg.BotFleetToken,
 		AllowedOrigins:      cfg.AllowedOrigins,
 		InitialBalanceCents: cfg.InitialVirtualBalanceCents,
 		Logger:              logger,
-		Metrics:        metrics,
+		Metrics:             metrics,
 	})
 	apiServer := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -186,19 +194,19 @@ func main() {
 	errCh := make(chan error, 3)
 	go relay.Run(ctx)
 	go func() {
-		logger.Info("starting gRPC server", slog.String("addr", cfg.GRPCAddr))
+		logger.InfoContext(ctx, "starting gRPC server", slog.String("addr", cfg.GRPCAddr))
 		if err := grpcServer.Serve(grpcListener); err != nil {
 			errCh <- err
 		}
 	}()
 	go func() {
-		logger.Info("starting HTTP API server", slog.String("addr", cfg.HTTPAddr))
+		logger.InfoContext(ctx, "starting HTTP API server", slog.String("addr", cfg.HTTPAddr))
 		if err := apiServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 	}()
 	go func() {
-		logger.Info("starting Prometheus metrics server", slog.String("addr", cfg.MetricsAddr))
+		logger.InfoContext(ctx, "starting Prometheus metrics server", slog.String("addr", cfg.MetricsAddr))
 		if err := metricsServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -206,9 +214,9 @@ func main() {
 
 	select {
 	case <-ctx.Done():
-		logger.Info("shutdown signal received")
+		logger.InfoContext(ctx, "shutdown signal received")
 	case srvErr := <-errCh:
-		logger.Error("server error triggering shutdown", slog.String("error", srvErr.Error()))
+		logger.ErrorContext(ctx, "server error triggering shutdown", slog.String("error", srvErr.Error()))
 		stop()
 	}
 

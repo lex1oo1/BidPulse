@@ -146,33 +146,33 @@ type WalletLedgerEntry struct {
 }
 
 type Auction struct {
-	ID                         uuid.UUID
-	SellerID                   uuid.UUID
-	Title                      string
-	Description                string
-	Condition                  AuctionCondition
-	Currency                   string
-	StartingPriceCents         int64
-	MinIncrementCents          int64
-	ReservePriceCents          *int64
-	CurrentPriceCents          int64
-	CurrentHighBidID           *uuid.UUID
-	CurrentHighBidderID        *uuid.UUID
-	CurrentHighBidderName      string
-	BidCount                   int32
-	Status                     AuctionStatus
-	StartsAt                   time.Time
-	OriginalEndsAt             time.Time
-	EndsAt                     time.Time
-	AntiSnipeWindowSeconds     int32
-	AntiSnipeExtendSeconds     int32
-	MaxExtensions              int32
-	ExtensionCount             int32
-	EndingSoonNotifiedAt       *time.Time
-	SettledAt                  *time.Time
-	Version                    int64
-	CreatedAt                  time.Time
-	UpdatedAt                  time.Time
+	ID                     uuid.UUID
+	SellerID               uuid.UUID
+	Title                  string
+	Description            string
+	Condition              AuctionCondition
+	Currency               string
+	StartingPriceCents     int64
+	MinIncrementCents      int64
+	ReservePriceCents      *int64
+	CurrentPriceCents      int64
+	CurrentHighBidID       *uuid.UUID
+	CurrentHighBidderID    *uuid.UUID
+	CurrentHighBidderName  string
+	BidCount               int32
+	Status                 AuctionStatus
+	StartsAt               time.Time
+	OriginalEndsAt         time.Time
+	EndsAt                 time.Time
+	AntiSnipeWindowSeconds int32
+	AntiSnipeExtendSeconds int32
+	MaxExtensions          int32
+	ExtensionCount         int32
+	EndingSoonNotifiedAt   *time.Time
+	SettledAt              *time.Time
+	Version                int64
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
 }
 
 type Bid struct {
@@ -269,22 +269,22 @@ type PlaceBidInput struct {
 }
 
 type PlaceBidResult struct {
-	Accepted               bool
-	RejectionReason        bidpulsev1.BidRejectionReason
-	Message                string
-	BidID                  uuid.UUID
-	AuctionID              uuid.UUID
-	AmountCents            int64
-	CurrentPriceCents      int64
-	MinNextBidCents        int64
-	BidCount               int32
-	EndsAt                 time.Time
-	Extended               bool
-	ExtensionCount         int32
-	PreviousHighBidderID   *uuid.UUID
-	ReleasedEscrowCents    int64
-	Version                int64
-	ServerTime             time.Time
+	Accepted             bool
+	RejectionReason      bidpulsev1.BidRejectionReason
+	Message              string
+	BidID                uuid.UUID
+	AuctionID            uuid.UUID
+	AmountCents          int64
+	CurrentPriceCents    int64
+	MinNextBidCents      int64
+	BidCount             int32
+	EndsAt               time.Time
+	Extended             bool
+	ExtensionCount       int32
+	PreviousHighBidderID *uuid.UUID
+	ReleasedEscrowCents  int64
+	Version              int64
+	ServerTime           time.Time
 }
 
 type SettleAuctionResult struct {

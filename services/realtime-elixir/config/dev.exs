@@ -19,4 +19,12 @@ config :realtime_elixir,
   redis_port: String.to_integer(System.get_env("REDIS_PORT", "6379")),
   redis_password: System.get_env("REDIS_PASSWORD")
 
-config :logger, level: :debug
+config :logger,
+  level: :debug
+
+config :logger, :default_handler,
+  formatter:
+    Logger.Formatter.new(
+      format: "$time [$level] $metadata$message\n",
+      metadata: [:request_id, :trace_id, :auction_id, :user_id, :channel, :mfa]
+    )

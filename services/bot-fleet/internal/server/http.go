@@ -13,10 +13,10 @@ import (
 )
 
 type ControlServer struct {
-	orch       *orchestrator.Orchestrator
-	authToken  string
-	metrics    *observability.Metrics
-	handler    http.Handler
+	orch      *orchestrator.Orchestrator
+	authToken string
+	metrics   *observability.Metrics
+	handler   http.Handler
 }
 
 func NewControlServer(orch *orchestrator.Orchestrator, authToken string, metrics *observability.Metrics) *ControlServer {

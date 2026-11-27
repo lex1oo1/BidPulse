@@ -196,7 +196,7 @@ func (o *Orchestrator) Start(parentCtx context.Context, req StartConfig) (Status
 		displayName := fmt.Sprintf("Bot-%02d (%s)", botIdx, kind)
 		authResp, err := o.ensureBotAccount(runCtx, botRest, botIdx, displayName)
 		if err != nil {
-			o.logger.Warn("skipping bot account initialization", slog.Int("bot", botIdx), slog.String("error", err.Error()))
+			o.logger.WarnContext(runCtx, "skipping bot account initialization", slog.Int("bot", botIdx), slog.String("error", err.Error()))
 			continue
 		}
 
@@ -383,7 +383,7 @@ func (o *Orchestrator) runBotWorker(
 	ws := client.NewPhoenixClient(o.cfg.RealtimeWSURL, rest)
 	if err := ws.Connect(ctx); err != nil {
 		if ctx.Err() == nil {
-			o.logger.Warn("bot failed websocket connect", slog.String("bot_id", profile.BotID), slog.String("error", err.Error()))
+			o.logger.WarnContext(ctx, "bot failed websocket connect", slog.String("bot_id", profile.BotID), slog.String("error", err.Error()))
 		}
 		return
 	}
@@ -446,7 +446,7 @@ func (o *Orchestrator) submitBid(ctx context.Context, ws *client.PhoenixClient, 
 			o.metrics.BidsSent.WithLabelValues("rejected").Inc()
 		}
 		if ctx.Err() == nil {
-			o.logger.Warn("bot bid rejected",
+			o.logger.WarnContext(ctx, "bot bid rejected",
 				slog.String("auction_id", auctionID),
 				slog.Int64("amount_cents", amountCents),
 				slog.String("error", err.Error()),

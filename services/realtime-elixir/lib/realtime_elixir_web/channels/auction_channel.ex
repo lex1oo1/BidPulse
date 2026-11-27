@@ -1,5 +1,6 @@
 defmodule RealtimeElixirWeb.AuctionChannel do
   use Phoenix.Channel
+  require Logger
 
   alias RealtimeElixir.Auctions.{AuctionServer, AuctionSupervisor}
   alias RealtimeElixir.CoreClient
@@ -14,16 +15,23 @@ defmodule RealtimeElixirWeb.AuctionChannel do
   @impl true
   def join("auction:" <> auction_id, _payload, socket) do
     if Regex.match?(@uuid_regex, auction_id) do
-      with {:ok, _pid} <- AuctionSupervisor.ensure_started(auction_id),
-           {:ok, snapshot} <- AuctionServer.get_snapshot(auction_id) do
-        send(self(), :after_join)
-        socket = assign(socket, :auction_id, auction_id)
-        {:ok, snapshot, socket}
-      else
-        _ -> {:error, %{reason: "auction_unavailable"}}
-      end
+      do_join(auction_id, socket)
     else
       {:error, %{reason: "invalid_auction_id"}}
+    end
+  end
+
+  defp do_join(auction_id, socket) do
+    Logger.metadata(auction_id: auction_id, user_id: socket.assigns.user_id)
+
+    with {:ok, _pid} <- AuctionSupervisor.ensure_started(auction_id),
+         {:ok, snapshot} <- AuctionServer.get_snapshot(auction_id) do
+      Logger.debug(fn -> "User joined auction channel" end)
+      send(self(), :after_join)
+      socket = assign(socket, :auction_id, auction_id)
+      {:ok, snapshot, socket}
+    else
+      _ -> {:error, %{reason: "auction_unavailable"}}
     end
   end
 

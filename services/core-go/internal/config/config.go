@@ -13,25 +13,27 @@ import (
 )
 
 type Config struct {
-	AppEnv               string
-	HTTPAddr             string
-	GRPCAddr             string
-	MetricsAddr          string
-	DatabaseURL          string
-	RedisAddr            string
-	RedisPassword        string
-	SMTPHost             string
-	SMTPPort             int
-	SMTPFrom             string
-	BotFleetURL          string
-	BotFleetToken        string
-	AllowedOrigins       []string
-	SessionHashPepper    []byte
-	WebhookEncryptionKey []byte
-	SessionTTL                time.Duration
-	WSTicketTTL               time.Duration
-	ShutdownTimeout           time.Duration
-	CookieSecure              bool
+	AppEnv                     string
+	LogLevel                   string
+	LogFormat                  string
+	HTTPAddr                   string
+	GRPCAddr                   string
+	MetricsAddr                string
+	DatabaseURL                string
+	RedisAddr                  string
+	RedisPassword              string
+	SMTPHost                   string
+	SMTPPort                   int
+	SMTPFrom                   string
+	BotFleetURL                string
+	BotFleetToken              string
+	AllowedOrigins             []string
+	SessionHashPepper          []byte
+	WebhookEncryptionKey       []byte
+	SessionTTL                 time.Duration
+	WSTicketTTL                time.Duration
+	ShutdownTimeout            time.Duration
+	CookieSecure               bool
 	InitialVirtualBalanceCents int64
 }
 
@@ -39,6 +41,22 @@ func Load(logger *slog.Logger) (Config, error) {
 	appEnv := strings.ToLower(getEnvOrDefault("APP_ENV", "development"))
 	if appEnv != "development" && appEnv != "test" && appEnv != "production" {
 		return Config{}, fmt.Errorf("invalid APP_ENV %q: must be development, test, or production", appEnv)
+	}
+
+	logLevel := strings.ToLower(getEnvOrDefault("LOG_LEVEL", "info"))
+	switch logLevel {
+	case "debug", "info", "warn", "warning", "error":
+	default:
+		return Config{}, fmt.Errorf("invalid LOG_LEVEL %q: must be debug, info, warn, or error", logLevel)
+	}
+
+	defaultFormat := "text"
+	if appEnv == "production" {
+		defaultFormat = "json"
+	}
+	logFormat := strings.ToLower(getEnvOrDefault("LOG_FORMAT", defaultFormat))
+	if logFormat != "json" && logFormat != "text" {
+		return Config{}, fmt.Errorf("invalid LOG_FORMAT %q: must be json or text", logFormat)
 	}
 
 	smtpPort, err := parsePositiveInt(getEnvOrDefault("SMTP_PORT", "1025"), "SMTP_PORT")
@@ -119,25 +137,27 @@ func Load(logger *slog.Logger) (Config, error) {
 	}
 
 	return Config{
-		AppEnv:               appEnv,
-		HTTPAddr:             getEnvOrDefault("HTTP_ADDR", "127.0.0.1:8080"),
-		GRPCAddr:             getEnvOrDefault("GRPC_ADDR", "127.0.0.1:9090"),
-		MetricsAddr:          getEnvOrDefault("METRICS_ADDR", "127.0.0.1:9100"),
-		DatabaseURL:          dbURL,
-		RedisAddr:            strings.TrimSpace(os.Getenv("REDIS_ADDR")),
-		RedisPassword:        os.Getenv("REDIS_PASSWORD"),
-		SMTPHost:             getEnvOrDefault("SMTP_HOST", "127.0.0.1"),
-		SMTPPort:             smtpPort,
-		SMTPFrom:             getEnvOrDefault("SMTP_FROM", "noreply@bidpulse.local"),
-		BotFleetURL:          strings.TrimSpace(os.Getenv("BOT_FLEET_URL")),
-		BotFleetToken:        strings.TrimSpace(os.Getenv("BOT_FLEET_TOKEN")),
-		AllowedOrigins:       allowedOrigins,
-		SessionHashPepper:    pepper,
-		WebhookEncryptionKey: webhookKey,
-		SessionTTL:           sessionTTL,
-		WSTicketTTL:          wsTicketTTL,
-		ShutdownTimeout:           shutdownTimeout,
-		CookieSecure:              cookieSecure,
+		AppEnv:                     appEnv,
+		LogLevel:                   logLevel,
+		LogFormat:                  logFormat,
+		HTTPAddr:                   getEnvOrDefault("HTTP_ADDR", "127.0.0.1:8080"),
+		GRPCAddr:                   getEnvOrDefault("GRPC_ADDR", "127.0.0.1:9090"),
+		MetricsAddr:                getEnvOrDefault("METRICS_ADDR", "127.0.0.1:9100"),
+		DatabaseURL:                dbURL,
+		RedisAddr:                  strings.TrimSpace(os.Getenv("REDIS_ADDR")),
+		RedisPassword:              os.Getenv("REDIS_PASSWORD"),
+		SMTPHost:                   getEnvOrDefault("SMTP_HOST", "127.0.0.1"),
+		SMTPPort:                   smtpPort,
+		SMTPFrom:                   getEnvOrDefault("SMTP_FROM", "noreply@bidpulse.local"),
+		BotFleetURL:                strings.TrimSpace(os.Getenv("BOT_FLEET_URL")),
+		BotFleetToken:              strings.TrimSpace(os.Getenv("BOT_FLEET_TOKEN")),
+		AllowedOrigins:             allowedOrigins,
+		SessionHashPepper:          pepper,
+		WebhookEncryptionKey:       webhookKey,
+		SessionTTL:                 sessionTTL,
+		WSTicketTTL:                wsTicketTTL,
+		ShutdownTimeout:            shutdownTimeout,
+		CookieSecure:               cookieSecure,
 		InitialVirtualBalanceCents: initialBalanceCents,
 	}, nil
 }

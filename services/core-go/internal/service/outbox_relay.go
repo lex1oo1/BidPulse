@@ -121,7 +121,7 @@ func (r *OutboxRelay) Run(ctx context.Context) {
 
 	for {
 		if err := r.ProcessOnce(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			r.logger.Error("outbox relay sweep error", slog.String("error", err.Error()))
+			r.logger.ErrorContext(ctx, "outbox relay sweep error", slog.String("error", err.Error()))
 		}
 		select {
 		case <-ctx.Done():

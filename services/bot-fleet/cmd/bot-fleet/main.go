@@ -33,12 +33,20 @@ func main() {
 		os.Exit(runHealthcheck(*healthcheckURL))
 	}
 
-	logger := observability.NewLogger(os.Stdout, slog.LevelInfo)
+	logger := observability.NewLoggerWithOptions(os.Stdout, observability.LoggerOptions{
+		Level:  observability.ParseLevel(os.Getenv("LOG_LEVEL")),
+		Format: observability.DefaultFormatForEnv(os.Getenv("APP_ENV")),
+	})
 	cfg, err := config.Load(logger)
 	if err != nil {
 		logger.Error("failed to load bot-fleet config", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
+	logger = observability.NewLoggerWithOptions(os.Stdout, observability.LoggerOptions{
+		Level:  observability.ParseLevel(cfg.LogLevel),
+		Format: cfg.LogFormat,
+	})
+	slog.SetDefault(logger)
 
 	metrics := observability.NewMetrics()
 	orch := orchestrator.New(cfg, logger, metrics)
@@ -65,13 +73,13 @@ func main() {
 
 	errCh := make(chan error, 2)
 	go func() {
-		logger.Info("starting bot-fleet control API", slog.String("addr", cfg.ControlAddr))
+		logger.InfoContext(ctx, "starting bot-fleet control API", slog.String("addr", cfg.ControlAddr))
 		if err := apiServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 	}()
 	go func() {
-		logger.Info("starting bot-fleet metrics server", slog.String("addr", cfg.MetricsAddr))
+		logger.InfoContext(ctx, "starting bot-fleet metrics server", slog.String("addr", cfg.MetricsAddr))
 		if err := metricsServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -84,16 +92,16 @@ func main() {
 				BotCount:     *botCount,
 				Pace:         strategy.Pace(*paceFlag),
 			}); err != nil {
-				logger.Error("auto-start demo failed", slog.String("error", err.Error()))
+				logger.ErrorContext(ctx, "auto-start demo failed", slog.String("error", err.Error()))
 			}
 		}()
 	}
 
 	select {
 	case <-ctx.Done():
-		logger.Info("shutdown signal received")
+		logger.InfoContext(ctx, "shutdown signal received")
 	case srvErr := <-errCh:
-		logger.Error("server error", slog.String("error", srvErr.Error()))
+		logger.ErrorContext(ctx, "server error", slog.String("error", srvErr.Error()))
 		stop()
 	}
 

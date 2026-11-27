@@ -55,7 +55,7 @@ func NewGRPCServer(srv *Server) *grpc.Server {
 func (s *Server) recoveryInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (resp any, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			s.logger.Error("grpc panic recovered",
+			s.logger.ErrorContext(ctx, "grpc panic recovered",
 				slog.String("method", info.FullMethod),
 				slog.Any("panic", r),
 				slog.String("stack", string(debug.Stack())),
@@ -91,7 +91,7 @@ func (s *Server) observabilityInterceptor(ctx context.Context, req any, info *gr
 	if s.metrics != nil {
 		s.metrics.GRPCRequestDuration.WithLabelValues(info.FullMethod, code.String()).Observe(time.Since(start).Seconds())
 	}
-	observability.LoggerFromContext(ctx, s.logger).Info("grpc request",
+	s.logger.InfoContext(ctx, "grpc request",
 		slog.String("method", info.FullMethod),
 		slog.String("code", code.String()),
 		slog.Duration("duration", time.Since(start)),

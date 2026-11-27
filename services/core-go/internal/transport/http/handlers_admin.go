@@ -12,18 +12,18 @@ import (
 )
 
 type createAuctionRequest struct {
-	Title                  string  `json:"title"`
-	Description            string  `json:"description"`
-	Condition              string  `json:"condition"`
-	Currency               string  `json:"currency"`
-	StartingPriceCents     int64   `json:"starting_price_cents"`
-	MinIncrementCents      int64   `json:"min_increment_cents"`
-	ReservePriceCents      *int64  `json:"reserve_price_cents"`
-	StartsAt               string  `json:"starts_at"`
-	EndsAt                 string  `json:"ends_at"`
-	AntiSnipeWindowSeconds *int32  `json:"anti_snipe_window_seconds"`
-	AntiSnipeExtendSeconds *int32  `json:"anti_snipe_extend_seconds"`
-	MaxExtensions          *int32  `json:"max_extensions"`
+	Title                  string `json:"title"`
+	Description            string `json:"description"`
+	Condition              string `json:"condition"`
+	Currency               string `json:"currency"`
+	StartingPriceCents     int64  `json:"starting_price_cents"`
+	MinIncrementCents      int64  `json:"min_increment_cents"`
+	ReservePriceCents      *int64 `json:"reserve_price_cents"`
+	StartsAt               string `json:"starts_at"`
+	EndsAt                 string `json:"ends_at"`
+	AntiSnipeWindowSeconds *int32 `json:"anti_snipe_window_seconds"`
+	AntiSnipeExtendSeconds *int32 `json:"anti_snipe_extend_seconds"`
+	MaxExtensions          *int32 `json:"max_extensions"`
 }
 
 func (s *HTTPServer) handleAdminCreateAuction(w http.ResponseWriter, r *http.Request) {

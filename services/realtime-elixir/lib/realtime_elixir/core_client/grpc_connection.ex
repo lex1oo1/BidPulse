@@ -61,6 +61,21 @@ defmodule RealtimeElixir.CoreClient.GRPCConnection do
 
   def handle_info(:retry_connect, state), do: {:noreply, state}
 
+  def handle_info(msg, state) do
+    Logger.warning("GRPCConnection received unexpected message", reason: inspect(msg))
+    {:noreply, state}
+  end
+
+  @impl true
+  def terminate(:normal, _state), do: :ok
+  def terminate(:shutdown, _state), do: :ok
+  def terminate({:shutdown, _}, _state), do: :ok
+
+  def terminate(reason, _state) do
+    Logger.error("GRPCConnection terminating abnormally", reason: inspect(reason))
+    :ok
+  end
+
   defp attempt_connect(state) do
     case GRPC.Stub.connect(state.addr, adapter: GRPC.Client.Adapters.Mint) do
       {:ok, channel} ->
@@ -68,7 +83,10 @@ defmodule RealtimeElixir.CoreClient.GRPCConnection do
         %{state | channel: channel}
 
       {:error, reason} ->
-        Logger.warning("Failed to connect gRPC channel to #{state.addr}: #{inspect(reason)}")
+        Logger.warning("Failed to connect gRPC channel to #{state.addr}",
+          reason: inspect(reason)
+        )
+
         Process.send_after(self(), :retry_connect, @reconnect_delay_ms)
         %{state | channel: nil}
     end

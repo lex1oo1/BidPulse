@@ -12,6 +12,8 @@ import (
 
 type Config struct {
 	AppEnv            string
+	LogLevel          string
+	LogFormat         string
 	CoreAPIURL        string
 	RealtimeWSURL     string
 	ControlAddr       string
@@ -26,6 +28,22 @@ func Load(logger *slog.Logger) (Config, error) {
 	appEnv := strings.ToLower(getEnv("APP_ENV", "development"))
 	if appEnv != "development" && appEnv != "test" && appEnv != "production" {
 		return Config{}, fmt.Errorf("invalid APP_ENV %q", appEnv)
+	}
+
+	logLevel := strings.ToLower(getEnv("LOG_LEVEL", "info"))
+	switch logLevel {
+	case "debug", "info", "warn", "warning", "error":
+	default:
+		return Config{}, fmt.Errorf("invalid LOG_LEVEL %q", logLevel)
+	}
+
+	defaultFormat := "text"
+	if appEnv == "production" {
+		defaultFormat = "json"
+	}
+	logFormat := strings.ToLower(getEnv("LOG_FORMAT", defaultFormat))
+	if logFormat != "json" && logFormat != "text" {
+		return Config{}, fmt.Errorf("invalid LOG_FORMAT %q", logFormat)
 	}
 
 	token := strings.TrimSpace(os.Getenv("BOT_FLEET_TOKEN"))
@@ -56,6 +74,8 @@ func Load(logger *slog.Logger) (Config, error) {
 
 	return Config{
 		AppEnv:            appEnv,
+		LogLevel:          logLevel,
+		LogFormat:         logFormat,
 		CoreAPIURL:        strings.TrimRight(getEnv("CORE_API_URL", "http://127.0.0.1:8080"), "/"),
 		RealtimeWSURL:     getEnv("REALTIME_WS_URL", "ws://127.0.0.1:4000/socket/websocket"),
 		ControlAddr:       getEnv("CONTROL_ADDR", "127.0.0.1:8090"),

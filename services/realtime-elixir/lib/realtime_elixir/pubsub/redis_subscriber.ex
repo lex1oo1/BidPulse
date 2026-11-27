@@ -29,7 +29,7 @@ defmodule RealtimeElixir.PubSub.RedisSubscriber do
       dispatch_envelope(channel, envelope)
     else
       _ ->
-        Logger.warning("Ignoring malformed PubSub message on channel #{channel}")
+        Logger.warning("Ignoring malformed PubSub message", channel: channel)
         {:error, :invalid_payload}
     end
   end
@@ -104,7 +104,7 @@ defmodule RealtimeElixir.PubSub.RedisSubscriber do
   end
 
   def handle_info({:redix_pubsub, _pubsub, _ref, :disconnected, %{error: reason}}, state) do
-    Logger.warning("Redis PubSub disconnected: #{inspect(reason)}")
+    Logger.warning("Redis PubSub disconnected", reason: inspect(reason))
     {:noreply, %{state | connected: false}}
   end
 
@@ -124,7 +124,20 @@ defmodule RealtimeElixir.PubSub.RedisSubscriber do
     {:noreply, state}
   end
 
-  def handle_info(_msg, state), do: {:noreply, state}
+  def handle_info(msg, state) do
+    Logger.warning("RedisSubscriber received unexpected message", reason: inspect(msg))
+    {:noreply, state}
+  end
+
+  @impl true
+  def terminate(:normal, _state), do: :ok
+  def terminate(:shutdown, _state), do: :ok
+  def terminate({:shutdown, _}, _state), do: :ok
+
+  def terminate(reason, _state) do
+    Logger.error("RedisSubscriber terminating abnormally", reason: inspect(reason))
+    :ok
+  end
 
   defp maybe_put_password(opts, nil), do: opts
   defp maybe_put_password(opts, ""), do: opts

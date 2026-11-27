@@ -155,17 +155,16 @@ func (s *HTTPServer) withCommonMiddleware(next http.Handler) http.Handler {
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		defer func() {
 			if recov := recover(); recov != nil {
-				s.logger.Error("http panic recovered",
+				s.logger.ErrorContext(r.Context(), "http panic recovered",
 					slog.Any("panic", recov),
 					slog.String("stack", string(debug.Stack())),
-					slog.String("request_id", reqID),
 				)
 				writeError(rec, r, http.StatusInternalServerError, "INTERNAL_ERROR", "an unexpected error occurred")
 			}
 			if s.metrics != nil {
 				s.metrics.HTTPRequestsTotal.WithLabelValues(r.Method, r.URL.Path, strconv.Itoa(rec.status)).Inc()
 			}
-			observability.LoggerFromContext(r.Context(), s.logger).Info("http request",
+			s.logger.InfoContext(r.Context(), "http request",
 				slog.String("method", r.Method),
 				slog.String("path", r.URL.Path),
 				slog.Int("status", rec.status),
@@ -267,7 +266,7 @@ func writeError(w http.ResponseWriter, r *http.Request, status int, code, msg st
 func writeDomainError(w http.ResponseWriter, r *http.Request, err error) {
 	status, code, msg := domain.HTTPStatusFromError(err)
 	if status >= 500 {
-		observability.LoggerFromContext(r.Context(), slog.Default()).Error("internal domain error", slog.String("error", err.Error()))
+		slog.Default().ErrorContext(r.Context(), "internal domain error", slog.String("error", err.Error()))
 	}
 	writeError(w, r, status, code, msg)
 }

@@ -46,4 +46,15 @@ if config_env() == :prod do
     redis_host: System.get_env("REDIS_HOST") || "127.0.0.1",
     redis_port: String.to_integer(System.get_env("REDIS_PORT") || "6379"),
     redis_password: System.get_env("REDIS_PASSWORD")
+
+  log_level =
+    case String.downcase(System.get_env("LOG_LEVEL") || "info") do
+      "debug" -> :debug
+      "warn" -> :warning
+      "warning" -> :warning
+      "error" -> :error
+      _ -> :info
+    end
+
+  config :logger, level: log_level
 end
