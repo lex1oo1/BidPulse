@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   computeRemainingMs,
+  formatAuctionStatus,
   formatCountdown,
   formatMoney,
+  formatTimeRemaining,
   maskEmail,
 } from "@/lib/contracts";
 import { decodePhoenixFrame, encodePhoenixFrame } from "@/lib/phoenix-socket";
@@ -23,6 +25,18 @@ describe("contracts helpers and Phoenix wire encoding", () => {
     const endsAt = new Date(now + 25_000).toISOString();
     expect(computeRemainingMs(endsAt, 5_000, now)).toBe(20_000);
     expect(formatCountdown(65_000)).toBe("01:05");
+  });
+
+  it("formats auction status badges and time remaining cleanly", () => {
+    expect(formatAuctionStatus("NO_BIDS")).toBe("No Bids");
+    expect(formatAuctionStatus("ACTIVE")).toBe("Active");
+    expect(formatAuctionStatus("SETTLED")).toBe("Settled");
+    expect(formatTimeRemaining("NO_BIDS", 0)).toBe("Ended");
+    expect(formatTimeRemaining("SETTLED", 0)).toBe("Ended");
+    expect(formatTimeRemaining("CANCELLED", 0)).toBe("Ended");
+    expect(formatTimeRemaining("ACTIVE", 0)).toBe("Ended");
+    expect(formatTimeRemaining("SCHEDULED", 10_000)).toBe("Not started");
+    expect(formatTimeRemaining("ACTIVE", 65_000)).toBe("01:05");
   });
 
   it("encodes and decodes Phoenix v2 JSON wire frames", () => {
