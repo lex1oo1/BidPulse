@@ -253,7 +253,7 @@ func (s *Store) Create(_ context.Context, input domain.CreateAuctionInput) (doma
 	now := s.nowUTC()
 	if input.IdempotencyKey != "" {
 		reqHash := domain.CanonicalRequestHash(
-			input.SellerID.String(), input.Title, input.Currency,
+			input.SellerID.String(), input.Title, input.Description, string(input.Condition), input.Currency,
 			fmt.Sprintf("%d", input.StartingPriceCents), fmt.Sprintf("%d", input.MinIncrementCents),
 		)
 		if cached, ok, err := s.checkIdempotency("create_auction", input.SellerID, input.IdempotencyKey, reqHash); err != nil {
@@ -273,6 +273,7 @@ func (s *Store) Create(_ context.Context, input domain.CreateAuctionInput) (doma
 		SellerID:               input.SellerID,
 		Title:                  input.Title,
 		Description:            input.Description,
+		Condition:              input.Condition,
 		Currency:               input.Currency,
 		StartingPriceCents:     input.StartingPriceCents,
 		MinIncrementCents:      input.MinIncrementCents,
@@ -302,7 +303,7 @@ func (s *Store) Create(_ context.Context, input domain.CreateAuctionInput) (doma
 	s.appendAudit(&input.SellerID, string(domain.RoleAdmin), "auction.create", "auction", &a.ID, map[string]any{"title": a.Title}, input.RequestID, input.IPAddress)
 	if input.IdempotencyKey != "" {
 		reqHash := domain.CanonicalRequestHash(
-			input.SellerID.String(), input.Title, input.Currency,
+			input.SellerID.String(), input.Title, input.Description, string(input.Condition), input.Currency,
 			fmt.Sprintf("%d", input.StartingPriceCents), fmt.Sprintf("%d", input.MinIncrementCents),
 		)
 		s.saveIdempotency("create_auction", input.SellerID, input.IdempotencyKey, reqHash, a)

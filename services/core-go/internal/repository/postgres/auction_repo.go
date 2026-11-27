@@ -25,6 +25,8 @@ func (s *Store) Create(ctx context.Context, input domain.CreateAuctionInput) (do
 			reqHash := domain.CanonicalRequestHash(
 				input.SellerID.String(),
 				input.Title,
+				input.Description,
+				string(input.Condition),
 				input.Currency,
 				fmt.Sprintf("%d", input.StartingPriceCents),
 				fmt.Sprintf("%d", input.MinIncrementCents),
@@ -44,26 +46,26 @@ func (s *Store) Create(ctx context.Context, input domain.CreateAuctionInput) (do
 
 		const insertSQL = `
 			INSERT INTO auctions (
-				id, seller_id, title, description, currency, starting_price_cents, min_increment_cents,
+				id, seller_id, title, description, condition, currency, starting_price_cents, min_increment_cents,
 				reserve_price_cents, current_price_cents, bid_count, status, starts_at, original_ends_at, ends_at,
 				anti_snipe_window_seconds, anti_snipe_extend_seconds, max_extensions, extension_count, version
 			) VALUES (
-				$1, $2, $3, $4, $5, $6, $7,
-				$8, $6, 0, $9, $10, $11, $11,
-				$12, $13, $14, 0, 1
+				$1, $2, $3, $4, $5, $6, $7, $8,
+				$9, $7, 0, $10, $11, $12, $12,
+				$13, $14, $15, 0, 1
 			)
-			RETURNING id, seller_id, title, description, currency, starting_price_cents, min_increment_cents,
+			RETURNING id, seller_id, title, description, condition, currency, starting_price_cents, min_increment_cents,
 			          reserve_price_cents, current_price_cents, current_high_bid_id, current_high_bidder_id,
 			          bid_count, status, starts_at, original_ends_at, ends_at,
 			          anti_snipe_window_seconds, anti_snipe_extend_seconds, max_extensions, extension_count,
 			          ending_soon_notified_at, settled_at, version, created_at, updated_at`
 		err := tx.QueryRow(ctx, insertSQL,
-			uuid.New(), input.SellerID, input.Title, input.Description, input.Currency,
+			uuid.New(), input.SellerID, input.Title, input.Description, string(input.Condition), input.Currency,
 			input.StartingPriceCents, input.MinIncrementCents, input.ReservePriceCents,
 			string(status), input.StartsAt, input.EndsAt,
 			input.AntiSnipeWindowSeconds, input.AntiSnipeExtendSeconds, input.MaxExtensions,
 		).Scan(
-			&created.ID, &created.SellerID, &created.Title, &created.Description, &created.Currency,
+			&created.ID, &created.SellerID, &created.Title, &created.Description, &created.Condition, &created.Currency,
 			&created.StartingPriceCents, &created.MinIncrementCents, &created.ReservePriceCents,
 			&created.CurrentPriceCents, &created.CurrentHighBidID, &created.CurrentHighBidderID,
 			&created.BidCount, &created.Status, &created.StartsAt, &created.OriginalEndsAt, &created.EndsAt,
@@ -111,7 +113,7 @@ func (s *Store) Create(ctx context.Context, input domain.CreateAuctionInput) (do
 
 func (s *Store) GetAuctionByID(ctx context.Context, auctionID uuid.UUID) (domain.Auction, error) {
 	const query = `
-		SELECT a.id, a.seller_id, a.title, a.description, a.currency, a.starting_price_cents, a.min_increment_cents,
+		SELECT a.id, a.seller_id, a.title, a.description, a.condition, a.currency, a.starting_price_cents, a.min_increment_cents,
 		       a.reserve_price_cents, a.current_price_cents, a.current_high_bid_id, a.current_high_bidder_id,
 		       COALESCE(u.display_name, ''), a.bid_count, a.status, a.starts_at, a.original_ends_at, a.ends_at,
 		       a.anti_snipe_window_seconds, a.anti_snipe_extend_seconds, a.max_extensions, a.extension_count,
@@ -121,7 +123,7 @@ func (s *Store) GetAuctionByID(ctx context.Context, auctionID uuid.UUID) (domain
 		WHERE a.id = $1`
 	var a domain.Auction
 	err := s.Pool.QueryRow(ctx, query, auctionID).Scan(
-		&a.ID, &a.SellerID, &a.Title, &a.Description, &a.Currency, &a.StartingPriceCents, &a.MinIncrementCents,
+		&a.ID, &a.SellerID, &a.Title, &a.Description, &a.Condition, &a.Currency, &a.StartingPriceCents, &a.MinIncrementCents,
 		&a.ReservePriceCents, &a.CurrentPriceCents, &a.CurrentHighBidID, &a.CurrentHighBidderID,
 		&a.CurrentHighBidderName, &a.BidCount, &a.Status, &a.StartsAt, &a.OriginalEndsAt, &a.EndsAt,
 		&a.AntiSnipeWindowSeconds, &a.AntiSnipeExtendSeconds, &a.MaxExtensions, &a.ExtensionCount,
@@ -146,7 +148,7 @@ func (s *Store) List(ctx context.Context, statusFilter *domain.AuctionStatus, li
 		statusArg = &s
 	}
 	const query = `
-		SELECT a.id, a.seller_id, a.title, a.description, a.currency, a.starting_price_cents, a.min_increment_cents,
+		SELECT a.id, a.seller_id, a.title, a.description, a.condition, a.currency, a.starting_price_cents, a.min_increment_cents,
 		       a.reserve_price_cents, a.current_price_cents, a.current_high_bid_id, a.current_high_bidder_id,
 		       COALESCE(u.display_name, ''), a.bid_count, a.status, a.starts_at, a.original_ends_at, a.ends_at,
 		       a.anti_snipe_window_seconds, a.anti_snipe_extend_seconds, a.max_extensions, a.extension_count,
@@ -174,7 +176,7 @@ func scanAuctions(rows pgx.Rows) ([]domain.Auction, error) {
 	for rows.Next() {
 		var a domain.Auction
 		if err := rows.Scan(
-			&a.ID, &a.SellerID, &a.Title, &a.Description, &a.Currency, &a.StartingPriceCents, &a.MinIncrementCents,
+			&a.ID, &a.SellerID, &a.Title, &a.Description, &a.Condition, &a.Currency, &a.StartingPriceCents, &a.MinIncrementCents,
 			&a.ReservePriceCents, &a.CurrentPriceCents, &a.CurrentHighBidID, &a.CurrentHighBidderID,
 			&a.CurrentHighBidderName, &a.BidCount, &a.Status, &a.StartsAt, &a.OriginalEndsAt, &a.EndsAt,
 			&a.AntiSnipeWindowSeconds, &a.AntiSnipeExtendSeconds, &a.MaxExtensions, &a.ExtensionCount,

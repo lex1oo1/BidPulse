@@ -596,7 +596,7 @@ func (s *Store) CancelAuctionTx(ctx context.Context, auctionID, actorID uuid.UUI
 		}
 
 		const lockSQL = `
-			SELECT id, seller_id, title, description, currency, starting_price_cents, min_increment_cents,
+			SELECT id, seller_id, title, description, condition, currency, starting_price_cents, min_increment_cents,
 			       reserve_price_cents, current_price_cents, current_high_bid_id, current_high_bidder_id,
 			       bid_count, status, starts_at, original_ends_at, ends_at,
 			       anti_snipe_window_seconds, anti_snipe_extend_seconds, max_extensions, extension_count,
@@ -604,7 +604,7 @@ func (s *Store) CancelAuctionTx(ctx context.Context, auctionID, actorID uuid.UUI
 			FROM auctions WHERE id = $1 FOR UPDATE`
 		var dbNow time.Time
 		err = tx.QueryRow(ctx, lockSQL, auctionID).Scan(
-			&cancelled.ID, &cancelled.SellerID, &cancelled.Title, &cancelled.Description, &cancelled.Currency,
+			&cancelled.ID, &cancelled.SellerID, &cancelled.Title, &cancelled.Description, &cancelled.Condition, &cancelled.Currency,
 			&cancelled.StartingPriceCents, &cancelled.MinIncrementCents, &cancelled.ReservePriceCents,
 			&cancelled.CurrentPriceCents, &cancelled.CurrentHighBidID, &cancelled.CurrentHighBidderID,
 			&cancelled.BidCount, &cancelled.Status, &cancelled.StartsAt, &cancelled.OriginalEndsAt, &cancelled.EndsAt,
