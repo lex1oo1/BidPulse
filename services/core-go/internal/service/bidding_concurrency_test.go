@@ -101,6 +101,7 @@ func TestConcurrentBiddingEscrowConservation(t *testing.T) {
 	auction, err := auctions.CreateAuction(ctx, domain.CreateAuctionInput{
 		SellerID:               sellerRes.User.ID,
 		Title:                  "Vintage Leica M3",
+		Condition:              domain.ConditionExcellent,
 		Currency:               "USD",
 		StartingPriceCents:     1_000,
 		MinIncrementCents:      100,
@@ -222,7 +223,7 @@ func TestIdempotencyReplayAndConflict(t *testing.T) {
 
 	now := time.Now().UTC()
 	auction, _ := auctions.CreateAuction(ctx, domain.CreateAuctionInput{
-		SellerID: seller.User.ID, Title: "Omega Speedmaster", Currency: "USD",
+		SellerID: seller.User.ID, Title: "Omega Speedmaster", Condition: domain.ConditionMint, Currency: "USD",
 		StartingPriceCents: 1_000, MinIncrementCents: 100, StartsAt: now.Add(-time.Minute), EndsAt: now.Add(time.Hour),
 		IdempotencyKey: "create-omega-idemp-key-0001",
 	})
@@ -283,7 +284,7 @@ func TestAntiSnipingSettlementAndOutboxRelay(t *testing.T) {
 
 	now := time.Now().UTC()
 	auction, _ := auctions.CreateAuction(ctx, domain.CreateAuctionInput{
-		SellerID: seller.User.ID, Title: "Rare Mechanical Keyboard", Currency: "USD",
+		SellerID: seller.User.ID, Title: "Rare Mechanical Keyboard", Condition: domain.ConditionGood, Currency: "USD",
 		StartingPriceCents: 1_000, MinIncrementCents: 100,
 		StartsAt: now.Add(-time.Minute), EndsAt: now.Add(8 * time.Second),
 		AntiSnipeWindowSeconds: 10, AntiSnipeExtendSeconds: 15, MaxExtensions: 5,

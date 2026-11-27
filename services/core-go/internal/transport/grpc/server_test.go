@@ -67,7 +67,7 @@ func TestAuctionServiceGRPC(t *testing.T) {
 
 	now := time.Now().UTC()
 	auction, _ := auctions.CreateAuction(ctx, domain.CreateAuctionInput{
-		SellerID: seller.User.ID, Title: "gRPC Test Auction", Currency: "USD",
+		SellerID: seller.User.ID, Title: "gRPC Test Auction", Condition: domain.ConditionExcellent, Currency: "USD",
 		StartingPriceCents: 1_000, MinIncrementCents: 100,
 		StartsAt: now.Add(-time.Minute), EndsAt: now.Add(5 * time.Second),
 		AntiSnipeWindowSeconds: 10, AntiSnipeExtendSeconds: 15, MaxExtensions: 5,
