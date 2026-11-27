@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bidpulse/bidpulse/services/core-go/internal/domain"
 	"github.com/bidpulse/bidpulse/services/core-go/internal/observability"
@@ -29,6 +30,16 @@ func NewAuctionService(auctions repository.AuctionRepository, bidding repository
 func (s *AuctionService) CreateAuction(ctx context.Context, input domain.CreateAuctionInput) (domain.Auction, error) {
 	input.Title = strings.TrimSpace(input.Title)
 	input.Description = strings.TrimSpace(input.Description)
+	if input.Description == "" {
+		input.Description = domain.DefaultAuctionDescription
+	}
+	if utf8.RuneCountInString(input.Description) > domain.MaxAuctionDescriptionLen {
+		return domain.Auction{}, fmt.Errorf("%w: description must be at most %d characters", domain.ErrInvalidInput, domain.MaxAuctionDescriptionLen)
+	}
+	input.Condition = domain.AuctionCondition(strings.TrimSpace(string(input.Condition)))
+	if err := domain.ValidateAuctionCondition(input.Condition); err != nil {
+		return domain.Auction{}, err
+	}
 	if len(input.Title) < 3 || len(input.Title) > 200 {
 		return domain.Auction{}, fmt.Errorf("%w: title must be 3-200 characters", domain.ErrInvalidInput)
 	}

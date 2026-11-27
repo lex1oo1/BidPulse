@@ -17,6 +17,19 @@ const (
 	RoleBot    UserRole = "bot"
 )
 
+type AuctionCondition string
+
+const (
+	ConditionForParts  AuctionCondition = "For Parts / Not Working"
+	ConditionFair      AuctionCondition = "Fair"
+	ConditionGood      AuctionCondition = "Good"
+	ConditionExcellent AuctionCondition = "Excellent"
+	ConditionMint      AuctionCondition = "Mint/ Like new"
+
+	DefaultAuctionDescription = "No description provided"
+	MaxAuctionDescriptionLen  = 200
+)
+
 type AuctionStatus string
 
 const (
@@ -137,6 +150,7 @@ type Auction struct {
 	SellerID                   uuid.UUID
 	Title                      string
 	Description                string
+	Condition                  AuctionCondition
 	Currency                   string
 	StartingPriceCents         int64
 	MinIncrementCents          int64
@@ -295,6 +309,7 @@ type CreateAuctionInput struct {
 	SellerID               uuid.UUID
 	Title                  string
 	Description            string
+	Condition              AuctionCondition
 	Currency               string
 	StartingPriceCents     int64
 	MinIncrementCents      int64

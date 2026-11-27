@@ -60,6 +60,15 @@ func ValidateCurrency(currency string) error {
 	return nil
 }
 
+func ValidateAuctionCondition(condition AuctionCondition) error {
+	switch condition {
+	case ConditionForParts, ConditionFair, ConditionGood, ConditionExcellent, ConditionMint:
+		return nil
+	default:
+		return fmt.Errorf("%w: condition must be one of For Parts / Not Working, Fair, Good, Excellent, Mint/ Like new", ErrInvalidInput)
+	}
+}
+
 func ValidateIdempotencyKey(key string) error {
 	if !idempotencyKeyRegex.MatchString(key) {
 		return fmt.Errorf("%w: idempotency key must be 16-128 safe characters", ErrInvalidInput)
