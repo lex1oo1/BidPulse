@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -62,51 +63,68 @@ func (s *Store) ListLedger(ctx context.Context, userID uuid.UUID, limit int) ([]
 }
 
 func (s *Store) Deposit(ctx context.Context, userID uuid.UUID, amountCents int64, idempotencyKey string) (domain.Wallet, error) {
-	if amountCents <= 0 {
-		return domain.Wallet{}, fmt.Errorf("%w: deposit amount must be positive", domain.ErrInvalidInput)
+	if err := domain.ValidateAmountCents(amountCents); err != nil {
+		return domain.Wallet{}, fmt.Errorf("%w: deposit amount invalid", err)
 	}
 	if err := domain.ValidateIdempotencyKey(idempotencyKey); err != nil {
 		return domain.Wallet{}, err
 	}
 
+	reqHash := domain.CanonicalRequestHash(userID.String(), fmt.Sprintf("%d", amountCents))
 	var updated domain.Wallet
 	err := withTx(ctx, s.Pool, func(tx pgx.Tx) error {
-		const checkLedgerSQL = `SELECT 1 FROM wallet_ledger WHERE idempotency_key = $1`
-		var exists int
-		if err := tx.QueryRow(ctx, checkLedgerSQL, idempotencyKey).Scan(&exists); err == nil {
-			return tx.QueryRow(ctx, `
-				SELECT user_id, currency, available_cents, locked_cents, version, created_at, updated_at
-				FROM wallets WHERE user_id = $1`, userID,
-			).Scan(&updated.UserID, &updated.Currency, &updated.AvailableCents, &updated.LockedCents, &updated.Version, &updated.CreatedAt, &updated.UpdatedAt)
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("check deposit idempotency: %w", err)
+		replayed, found, err := claimIdempotency[domain.Wallet](ctx, tx, "wallet_deposit", userID, idempotencyKey, reqHash)
+		if err != nil {
+			return err
+		}
+		if found {
+			updated = replayed
+			return nil
 		}
 
-		const updateWalletSQL = `
-			UPDATE wallets
-			SET available_cents = available_cents + $2,
-			    version = version + 1
+		const lockWalletSQL = `
+			SELECT user_id, currency, available_cents, locked_cents, version, created_at, updated_at
+			FROM wallets
 			WHERE user_id = $1
-			RETURNING user_id, currency, available_cents, locked_cents, version, created_at, updated_at`
-		err := tx.QueryRow(ctx, updateWalletSQL, userID, amountCents).Scan(
+			FOR UPDATE`
+		err = tx.QueryRow(ctx, lockWalletSQL, userID).Scan(
 			&updated.UserID, &updated.Currency, &updated.AvailableCents, &updated.LockedCents, &updated.Version, &updated.CreatedAt, &updated.UpdatedAt,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.ErrNotFound
 		}
 		if err != nil {
+			return fmt.Errorf("lock wallet deposit: %w", err)
+		}
+
+		newAvailable, err := domain.CheckedAddInt64(updated.AvailableCents, amountCents)
+		if err != nil {
+			return fmt.Errorf("%w: wallet balance overflow", err)
+		}
+
+		const updateWalletSQL = `
+			UPDATE wallets
+			SET available_cents = $2,
+			    version = version + 1
+			WHERE user_id = $1
+			RETURNING user_id, currency, available_cents, locked_cents, version, created_at, updated_at`
+		err = tx.QueryRow(ctx, updateWalletSQL, userID, newAvailable).Scan(
+			&updated.UserID, &updated.Currency, &updated.AvailableCents, &updated.LockedCents, &updated.Version, &updated.CreatedAt, &updated.UpdatedAt,
+		)
+		if err != nil {
 			return fmt.Errorf("update wallet deposit: %w", err)
 		}
 
+		ledgerKey := "deposit:" + hex.EncodeToString(domain.CanonicalRequestHash(userID.String(), idempotencyKey))
 		const insertLedgerSQL = `
 			INSERT INTO wallet_ledger (id, user_id, entry_type, delta_available_cents, delta_locked_cents, balance_available_after, balance_locked_after, idempotency_key)
 			VALUES ($1, $2, 'DEPOSIT', $3, 0, $4, $5, $6)`
 		if _, err := tx.Exec(ctx, insertLedgerSQL,
-			uuid.New(), userID, amountCents, updated.AvailableCents, updated.LockedCents, idempotencyKey,
+			uuid.New(), userID, amountCents, updated.AvailableCents, updated.LockedCents, ledgerKey,
 		); err != nil {
 			return fmt.Errorf("insert deposit ledger: %w", err)
 		}
-		return nil
+		return completeIdempotency(ctx, tx, "wallet_deposit", userID, idempotencyKey, 200, updated)
 	})
 	if err != nil {
 		return domain.Wallet{}, err

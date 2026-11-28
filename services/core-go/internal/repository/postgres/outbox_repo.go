@@ -100,18 +100,28 @@ func (s *Store) ClaimPendingDeliveries(ctx context.Context, limit int) ([]domain
 			SELECT id
 			FROM notification_deliveries
 			WHERE channel IN ('EMAIL', 'WEBHOOK')
-			  AND status IN ('PENDING', 'FAILED')
-			  AND next_attempt_at <= NOW()
+			  AND (
+			      (status IN ('PENDING', 'FAILED') AND next_attempt_at <= NOW())
+			      OR (status = 'PROCESSING' AND locked_until <= NOW())
+			  )
 			ORDER BY next_attempt_at ASC
 			LIMIT $1
 			FOR UPDATE SKIP LOCKED
+		),
+		locked AS (
+			UPDATE notification_deliveries d
+			SET status = 'PROCESSING',
+			    locked_until = NOW() + INTERVAL '30 seconds'
+			FROM claimed c
+			WHERE d.id = c.id
+			RETURNING d.id, d.notification_id, d.channel, d.destination, d.status, d.attempt_count,
+			          d.max_attempts, d.next_attempt_at, COALESCE(d.last_error, '') AS last_error, d.delivered_at, d.created_at
 		)
-		SELECT d.id, d.notification_id, d.channel, d.destination, d.status, d.attempt_count,
-		       d.max_attempts, d.next_attempt_at, COALESCE(d.last_error, ''), d.delivered_at, d.created_at,
+		SELECT l.id, l.notification_id, l.channel, l.destination, l.status, l.attempt_count,
+		       l.max_attempts, l.next_attempt_at, l.last_error, l.delivered_at, l.created_at,
 		       n.type, n.title, n.body, n.metadata, p.webhook_secret_encrypted
-		FROM notification_deliveries d
-		JOIN claimed c ON c.id = d.id
-		JOIN notifications n ON n.id = d.notification_id
+		FROM locked l
+		JOIN notifications n ON n.id = l.notification_id
 		LEFT JOIN user_notification_preferences p ON p.user_id = n.user_id`
 	rows, err := s.Pool.Query(ctx, query, limit)
 	if err != nil {
@@ -139,6 +149,7 @@ func (s *Store) MarkDeliverySucceeded(ctx context.Context, id uuid.UUID) error {
 		UPDATE notification_deliveries
 		SET status = 'DELIVERED',
 		    delivered_at = NOW(),
+		    locked_until = NULL,
 		    last_error = NULL
 		WHERE id = $1`
 	if _, err := s.Pool.Exec(ctx, query, id); err != nil {
@@ -157,6 +168,7 @@ func (s *Store) MarkDeliveryFailed(ctx context.Context, id uuid.UUID, errMsg str
 		SET status = $2,
 		    attempt_count = attempt_count + 1,
 		    next_attempt_at = $3,
+		    locked_until = NULL,
 		    last_error = $4
 		WHERE id = $1`
 	if _, err := s.Pool.Exec(ctx, query, id, nextStatus, nextAttempt, errMsg); err != nil {

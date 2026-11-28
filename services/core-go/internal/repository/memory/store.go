@@ -3,6 +3,7 @@ package memory
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -213,27 +214,37 @@ func (s *Store) ListLedger(_ context.Context, userID uuid.UUID, limit int) ([]do
 }
 
 func (s *Store) Deposit(_ context.Context, userID uuid.UUID, amountCents int64, idempotencyKey string) (domain.Wallet, error) {
-	if amountCents <= 0 {
-		return domain.Wallet{}, fmt.Errorf("%w: deposit amount must be positive", domain.ErrInvalidInput)
+	if err := domain.ValidateAmountCents(amountCents); err != nil {
+		return domain.Wallet{}, fmt.Errorf("%w: deposit amount invalid", err)
 	}
 	if err := domain.ValidateIdempotencyKey(idempotencyKey); err != nil {
 		return domain.Wallet{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	reqHash := domain.CanonicalRequestHash(userID.String(), fmt.Sprintf("%d", amountCents))
+	if cached, ok, err := s.checkIdempotency("wallet_deposit", userID, idempotencyKey, reqHash); err != nil {
+		return domain.Wallet{}, err
+	} else if ok {
+		var res domain.Wallet
+		_ = json.Unmarshal(cached, &res)
+		return res, nil
+	}
 	w, ok := s.wallets[userID]
 	if !ok {
 		return domain.Wallet{}, domain.ErrNotFound
 	}
-	if _, exists := s.ledgerKeys[idempotencyKey]; exists {
-		return w, nil
+	newAvailable, err := domain.CheckedAddInt64(w.AvailableCents, amountCents)
+	if err != nil {
+		return domain.Wallet{}, fmt.Errorf("%w: wallet balance overflow", err)
 	}
 	now := s.nowUTC()
-	w.AvailableCents += amountCents
+	w.AvailableCents = newAvailable
 	w.Version++
 	w.UpdatedAt = now
 	s.wallets[userID] = w
-	s.ledgerKeys[idempotencyKey] = struct{}{}
+	ledgerKey := "deposit:" + hex.EncodeToString(domain.CanonicalRequestHash(userID.String(), idempotencyKey))
+	s.ledgerKeys[ledgerKey] = struct{}{}
 	s.ledger = append(s.ledger, domain.WalletLedgerEntry{
 		ID:                    uuid.New(),
 		UserID:                userID,
@@ -241,9 +252,10 @@ func (s *Store) Deposit(_ context.Context, userID uuid.UUID, amountCents int64, 
 		DeltaAvailableCents:   amountCents,
 		BalanceAvailableAfter: w.AvailableCents,
 		BalanceLockedAfter:    w.LockedCents,
-		IdempotencyKey:        idempotencyKey,
+		IdempotencyKey:        ledgerKey,
 		CreatedAt:             now,
 	})
+	s.saveIdempotency("wallet_deposit", userID, idempotencyKey, reqHash, w)
 	return w, nil
 }
 
@@ -376,8 +388,8 @@ func (s *Store) PlaceBidTx(_ context.Context, input domain.PlaceBidInput) (domai
 	if err := domain.ValidateIdempotencyKey(input.IdempotencyKey); err != nil {
 		return domain.PlaceBidResult{}, err
 	}
-	if input.AmountCents <= 0 {
-		return domain.PlaceBidResult{}, fmt.Errorf("%w: amount_cents must be positive", domain.ErrInvalidInput)
+	if err := domain.ValidateAmountCents(input.AmountCents); err != nil {
+		return domain.PlaceBidResult{}, err
 	}
 
 	s.mu.Lock()
@@ -401,18 +413,20 @@ func (s *Store) PlaceBidTx(_ context.Context, input domain.PlaceBidInput) (domai
 
 	a, ok := s.auctions[input.AuctionID]
 	if !ok {
-		return domain.PlaceBidResult{
+		res := domain.PlaceBidResult{
 			Accepted:        false,
 			RejectionReason: bidpulsev1.BidRejectionReason_BID_REJECTION_REASON_AUCTION_NOT_FOUND,
 			Message:         "auction not found",
 			AuctionID:       input.AuctionID,
 			ServerTime:      now,
-		}, nil
+		}
+		s.saveIdempotency("place_bid", input.BidderID, input.IdempotencyKey, reqHash, res)
+		return res, nil
 	}
 
 	minNext := domain.MinNextBidCents(a)
 	reject := func(reason bidpulsev1.BidRejectionReason, msg string) domain.PlaceBidResult {
-		return domain.PlaceBidResult{
+		res := domain.PlaceBidResult{
 			Accepted:          false,
 			RejectionReason:   reason,
 			Message:           msg,
@@ -425,6 +439,8 @@ func (s *Store) PlaceBidTx(_ context.Context, input domain.PlaceBidInput) (domai
 			Version:           a.Version,
 			ServerTime:        now,
 		}
+		s.saveIdempotency("place_bid", input.BidderID, input.IdempotencyKey, reqHash, res)
+		return res
 	}
 
 	if a.Status != domain.AuctionStatusActive {
@@ -509,7 +525,10 @@ func (s *Store) PlaceBidTx(_ context.Context, input domain.PlaceBidInput) (domai
 	a.UpdatedAt = now
 	s.auctions[a.ID] = a
 
-	nextMin := input.AmountCents + a.MinIncrementCents
+	nextMin, err := domain.CheckedAddInt64(input.AmountCents, a.MinIncrementCents)
+	if err != nil {
+		return domain.PlaceBidResult{}, fmt.Errorf("%w: next minimum bid overflow", err)
+	}
 	bidPayload, _ := json.Marshal(map[string]any{
 		"auction_id":          a.ID.String(),
 		"bid_id":              bidID.String(),
@@ -645,6 +664,39 @@ func (s *Store) SettleAuctionTx(_ context.Context, auctionID uuid.UUID, idempote
 		return res, nil
 	}
 
+	if a.ReservePriceCents != nil && a.CurrentPriceCents < *a.ReservePriceCents {
+		highBidderID := *a.CurrentHighBidderID
+		lockedAmount := a.CurrentPriceCents
+		highW := s.wallets[highBidderID]
+		newAvail, err := domain.CheckedAddInt64(highW.AvailableCents, lockedAmount)
+		if err != nil {
+			return domain.SettleAuctionResult{}, fmt.Errorf("%w: wallet balance overflow", err)
+		}
+		highW.AvailableCents = newAvail
+		highW.LockedCents -= lockedAmount
+		highW.Version++
+		highW.UpdatedAt = now
+		s.wallets[highBidderID] = highW
+		s.appendLedger(highBidderID, &a.ID, a.CurrentHighBidID, domain.LedgerEscrowRelease, lockedAmount, -lockedAmount, highW.AvailableCents, highW.LockedCents, "settle_reserve_release:"+a.ID.String(), now)
+
+		for i := range s.bids {
+			if s.bids[i].AuctionID == a.ID {
+				s.bids[i].Status = domain.BidStatusLost
+			}
+		}
+
+		a.Status = domain.AuctionStatusNoBids
+		s.auctions[a.ID] = a
+		payload, _ := json.Marshal(map[string]any{
+			"auction_id": a.ID.String(), "status": a.Status, "winner_id": nil, "winner_display_name": nil,
+			"final_price_cents": 0, "total_bids": a.BidCount, "settled_at": now.UTC().Format(time.RFC3339Nano), "version": a.Version,
+		})
+		s.appendOutbox("auction", a.ID, "auction_settled", "bidpulse:auction:"+a.ID.String(), payload, traceID)
+		res := domain.SettleAuctionResult{AuctionID: a.ID, Status: a.Status, TotalBids: a.BidCount, SettledAt: now, Version: a.Version}
+		s.saveIdempotency("settle_auction", auctionID, idempotencyKey, reqHash, res)
+		return res, nil
+	}
+
 	winnerID := *a.CurrentHighBidderID
 	finalPrice := a.CurrentPriceCents
 	winnerW := s.wallets[winnerID]
@@ -655,7 +707,11 @@ func (s *Store) SettleAuctionTx(_ context.Context, auctionID uuid.UUID, idempote
 	s.appendLedger(winnerID, &a.ID, a.CurrentHighBidID, domain.LedgerEscrowCapture, 0, -finalPrice, winnerW.AvailableCents, winnerW.LockedCents, "settle_capture:"+a.ID.String(), now)
 
 	sellerW := s.wallets[a.SellerID]
-	sellerW.AvailableCents += finalPrice
+	newSellerAvail, err := domain.CheckedAddInt64(sellerW.AvailableCents, finalPrice)
+	if err != nil {
+		return domain.SettleAuctionResult{}, fmt.Errorf("%w: seller wallet balance overflow", err)
+	}
+	sellerW.AvailableCents = newSellerAvail
 	sellerW.Version++
 	sellerW.UpdatedAt = now
 	s.wallets[a.SellerID] = sellerW
@@ -964,15 +1020,21 @@ func (s *Store) CountPending(_ context.Context) (int64, error) {
 }
 
 func (s *Store) ClaimPendingDeliveries(_ context.Context, limit int) ([]domain.NotificationDelivery, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.nowUTC()
 	var out []domain.NotificationDelivery
-	for _, d := range s.deliveries {
-		if (d.Channel == domain.ChannelEmail || d.Channel == domain.ChannelWebhook) &&
-			(d.Status == domain.DeliveryPending || d.Status == domain.DeliveryFailed) &&
-			!d.NextAttemptAt.After(now) {
-			out = append(out, d)
+	for i := range s.deliveries {
+		d := &s.deliveries[i]
+		ready := (d.Status == domain.DeliveryPending || d.Status == domain.DeliveryFailed || d.Status == domain.DeliveryProcessing) &&
+			!d.NextAttemptAt.After(now)
+		if (d.Channel == domain.ChannelEmail || d.Channel == domain.ChannelWebhook) && ready {
+			d.Status = domain.DeliveryProcessing
+			d.NextAttemptAt = now.Add(30 * time.Second)
+			out = append(out, *d)
 			if len(out) >= limit {
 				break
 			}

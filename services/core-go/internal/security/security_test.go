@@ -97,3 +97,25 @@ func TestMemoryWSTicketSingleUseAndExpiry(t *testing.T) {
 		t.Fatalf("expected expired ticket to fail")
 	}
 }
+
+func TestVerifyPasswordContextBoundsAndWSTicketRedisKey(t *testing.T) {
+	forged := "$argon2id$v=19$m=99999999,t=99,p=32$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNo"
+	ok, err := security.VerifyPasswordContext(context.Background(), "bidpulse-secure-passphrase-2026!", forged)
+	if err == nil || ok {
+		t.Fatalf("expected forged Argon2id parameters to be rejected, ok=%v err=%v", ok, err)
+	}
+
+	unpeppered := security.NewRedisWSTicketStore(nil)
+	peppered := security.NewRedisWSTicketStore(nil, []byte("0123456789abcdef0123456789abcdef"))
+	k1 := unpeppered.RedisKey("secret-ticket-value")
+	k2 := peppered.RedisKey("secret-ticket-value")
+	if !strings.HasPrefix(k1, "bidpulse:ws_ticket:") || !strings.HasPrefix(k2, "bidpulse:ws_ticket:") {
+		t.Fatalf("unexpected redis key prefix: %q / %q", k1, k2)
+	}
+	if strings.Contains(k1, "secret-ticket-value") || strings.Contains(k2, "secret-ticket-value") {
+		t.Fatalf("raw ticket must not appear in Redis key")
+	}
+	if k1 == k2 {
+		t.Fatalf("expected HMAC-peppered key to differ from unpeppered key")
+	}
+}

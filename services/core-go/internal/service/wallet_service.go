@@ -25,5 +25,8 @@ func (s *WalletService) ListLedger(ctx context.Context, userID uuid.UUID, limit 
 }
 
 func (s *WalletService) Deposit(ctx context.Context, userID uuid.UUID, amountCents int64, idempotencyKey string) (domain.Wallet, error) {
+	if err := domain.ValidateAmountCents(amountCents); err != nil {
+		return domain.Wallet{}, err
+	}
 	return s.wallets.Deposit(ctx, userID, amountCents, idempotencyKey)
 }

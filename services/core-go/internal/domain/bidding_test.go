@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -65,5 +66,32 @@ func TestValidatePasswordStrength(t *testing.T) {
 	}
 	if err := domain.ValidatePasswordStrength("correct horse battery staple!"); err != nil {
 		t.Fatalf("expected strong passphrase to pass, got %v", err)
+	}
+}
+
+func TestCheckedAddAndAmountBounds(t *testing.T) {
+	if _, err := domain.CheckedAddInt64(math.MaxInt64-5, 10); err == nil {
+		t.Fatal("expected overflow error on CheckedAddInt64")
+	}
+	if sum, err := domain.CheckedAddInt64(1500, 2500); err != nil || sum != 4000 {
+		t.Fatalf("unexpected CheckedAddInt64 result: %d, %v", sum, err)
+	}
+	if err := domain.ValidateAmountCents(0); err == nil {
+		t.Fatal("expected zero amount to fail")
+	}
+	if err := domain.ValidateAmountCents(domain.MaxAmountCents); err != nil {
+		t.Fatalf("expected max amount to pass, got %v", err)
+	}
+	if err := domain.ValidateAmountCents(domain.MaxAmountCents + 1); err == nil {
+		t.Fatal("expected amount exceeding MaxAmountCents to fail")
+	}
+
+	overflowAuction := domain.Auction{
+		CurrentPriceCents: math.MaxInt64 - 10,
+		MinIncrementCents: 100,
+		BidCount:          1,
+	}
+	if got := domain.MinNextBidCents(overflowAuction); got != math.MaxInt64 {
+		t.Fatalf("expected MinNextBidCents to saturate at MaxInt64, got %d", got)
 	}
 }

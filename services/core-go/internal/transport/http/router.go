@@ -2,12 +2,13 @@ package httptransport
 
 import (
 	"log/slog"
+	"net"
 	"net/http"
+	"time"
 
 	"github.com/bidpulse/bidpulse/services/core-go/internal/observability"
 	"github.com/bidpulse/bidpulse/services/core-go/internal/repository"
 	"github.com/bidpulse/bidpulse/services/core-go/internal/service"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 type HTTPServer struct {
@@ -22,6 +23,7 @@ type HTTPServer struct {
 	botFleetToken       string
 	botHTTPClient       *http.Client
 	allowedOrigins      []string
+	trustedProxies      []*net.IPNet
 	initialBalanceCents int64
 	limiter             *RateLimiter
 	authIPLimiter       *RateLimiter
@@ -42,6 +44,7 @@ type ServerDeps struct {
 	BotFleetURL               string
 	BotFleetToken             string
 	AllowedOrigins            []string
+	TrustedProxyCIDRs         []*net.IPNet
 	InitialBalanceCents       int64
 	RateLimitRPS              float64
 	RateLimitBurst            int
@@ -80,17 +83,23 @@ func NewHTTPServer(deps ServerDeps) *HTTPServer {
 	}
 
 	s := &HTTPServer{
-		auth:                deps.Auth,
-		auctions:            deps.Auctions,
-		wallets:             deps.Wallets,
-		notifications:       deps.Notifications,
-		audits:              deps.Audits,
-		dbPinger:            deps.DBPinger,
-		redisPinger:         deps.RedisPinger,
-		botFleetURL:         deps.BotFleetURL,
-		botFleetToken:       deps.BotFleetToken,
-		botHTTPClient:       &http.Client{},
+		auth:          deps.Auth,
+		auctions:      deps.Auctions,
+		wallets:       deps.Wallets,
+		notifications: deps.Notifications,
+		audits:        deps.Audits,
+		dbPinger:      deps.DBPinger,
+		redisPinger:   deps.RedisPinger,
+		botFleetURL:   deps.BotFleetURL,
+		botFleetToken: deps.BotFleetToken,
+		botHTTPClient: &http.Client{
+			Timeout: 10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 		allowedOrigins:      deps.AllowedOrigins,
+		trustedProxies:      deps.TrustedProxyCIDRs,
 		initialBalanceCents: deps.InitialBalanceCents,
 		limiter:             NewRateLimiter(rps, burst),
 		authIPLimiter:       NewRateLimiter(authIPRPS, authIPBurst),
@@ -102,9 +111,6 @@ func NewHTTPServer(deps ServerDeps) *HTTPServer {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("GET /readyz", s.handleReadyz)
-	if deps.Metrics != nil {
-		mux.Handle("GET /metrics", promhttp.HandlerFor(deps.Metrics.Registry, promhttp.HandlerOpts{}))
-	}
 
 	// Auth routes
 	mux.HandleFunc("POST /api/v1/auth/register", s.handleRegister)

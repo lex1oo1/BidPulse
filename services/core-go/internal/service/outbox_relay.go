@@ -10,9 +10,12 @@ import (
 	"io"
 	"log/slog"
 	"math/big"
+	"net"
 	"net/http"
 	"net/smtp"
+	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bidpulse/bidpulse/services/core-go/internal/domain"
@@ -48,12 +51,53 @@ type SMTPEmailSender struct {
 	From string
 }
 
-func (s *SMTPEmailSender) Send(_ context.Context, to, subject, body string) error {
+func (s *SMTPEmailSender) Send(ctx context.Context, to, subject, body string) error {
 	cleanTo := strings.ReplaceAll(strings.ReplaceAll(to, "\r", ""), "\n", "")
 	cleanSubject := strings.ReplaceAll(strings.ReplaceAll(subject, "\r", ""), "\n", "")
 	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s\r\n",
 		s.From, cleanTo, cleanSubject, body)
-	return smtp.SendMail(s.Addr, nil, s.From, []string{cleanTo}, []byte(msg))
+
+	host, _, err := net.SplitHostPort(s.Addr)
+	if err != nil {
+		return fmt.Errorf("parse smtp addr: %w", err)
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(dialCtx, "tcp", s.Addr)
+	if err != nil {
+		return fmt.Errorf("dial smtp: %w", err)
+	}
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+
+	client, err := smtp.NewClient(conn, host)
+	if err != nil {
+		_ = conn.Close()
+		return fmt.Errorf("init smtp client: %w", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	if err := client.Hello("localhost"); err != nil {
+		return fmt.Errorf("smtp hello: %w", err)
+	}
+	if err := client.Mail(s.From); err != nil {
+		return fmt.Errorf("smtp mail from: %w", err)
+	}
+	if err := client.Rcpt(cleanTo); err != nil {
+		return fmt.Errorf("smtp rcpt to: %w", err)
+	}
+	wc, err := client.Data()
+	if err != nil {
+		return fmt.Errorf("smtp data: %w", err)
+	}
+	if _, err := wc.Write([]byte(msg)); err != nil {
+		_ = wc.Close()
+		return fmt.Errorf("smtp write body: %w", err)
+	}
+	if err := wc.Close(); err != nil {
+		return fmt.Errorf("smtp close data: %w", err)
+	}
+	return client.Quit()
 }
 
 type OutboxRelay struct {
@@ -109,17 +153,46 @@ func (r *OutboxRelay) Run(ctx context.Context) {
 		go r.listenLoop(ctx, wakeupCh)
 	}
 
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		r.runExternalDeliveryLoop(ctx)
+	}()
+
 	ticker := time.NewTicker(r.pollInterval)
 	defer ticker.Stop()
 
 	for {
-		if err := r.ProcessOnce(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			r.logger.ErrorContext(ctx, "outbox relay sweep error", slog.String("error", err.Error()))
+		if r.metrics != nil {
+			if pending, err := r.repo.CountPending(ctx); err == nil {
+				r.metrics.OutboxPending.Set(float64(pending))
+			}
+		}
+		if err := r.processOutboxEvents(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			r.logger.ErrorContext(ctx, "outbox relay pubsub sweep error", slog.String("error", err.Error()))
+		}
+		select {
+		case <-ctx.Done():
+			wg.Wait()
+			return
+		case <-wakeupCh:
+		case <-ticker.C:
+		}
+	}
+}
+
+func (r *OutboxRelay) runExternalDeliveryLoop(ctx context.Context) {
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		if err := r.processExternalDeliveries(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			r.logger.ErrorContext(ctx, "outbox relay external delivery error", slog.String("error", err.Error()))
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-wakeupCh:
 		case <-ticker.C:
 		}
 	}
@@ -220,36 +293,77 @@ func (r *OutboxRelay) processExternalDeliveries(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, d := range deliveries {
-		var sendErr error
-		switch d.Channel {
-		case domain.ChannelEmail:
-			if r.emailSender == nil {
-				continue
-			}
-			sendErr = r.emailSender.Send(ctx, d.Destination, d.Title, d.Body)
-		case domain.ChannelWebhook:
-			sendErr = r.sendWebhook(ctx, d)
-		default:
-			continue
-		}
+	if len(deliveries) == 0 {
+		return nil
+	}
 
-		if sendErr != nil {
-			attempt := d.AttemptCount + 1
-			dead := attempt >= d.MaxAttempts
-			nextAt := time.Now().UTC().Add(backoffWithJitter(r.baseBackoff, attempt))
-			_ = r.repo.MarkDeliveryFailed(ctx, d.ID, sendErr.Error(), nextAt, dead)
-			if r.metrics != nil {
-				r.metrics.OutboxDeliveryAttempts.WithLabelValues(string(d.Channel), "failed").Inc()
+	const maxWorkers = 4
+	sem := make(chan struct{}, maxWorkers)
+	var wg sync.WaitGroup
+
+	for _, delivery := range deliveries {
+		d := delivery
+		sem <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer func() {
+				<-sem
+				wg.Done()
+			}()
+
+			var sendErr error
+			switch d.Channel {
+			case domain.ChannelEmail:
+				if r.emailSender == nil {
+					return
+				}
+				sendErr = r.emailSender.Send(ctx, d.Destination, d.Title, d.Body)
+			case domain.ChannelWebhook:
+				sendErr = r.sendWebhook(ctx, d)
+			default:
+				return
 			}
-			continue
-		}
-		_ = r.repo.MarkDeliverySucceeded(ctx, d.ID)
-		if r.metrics != nil {
-			r.metrics.OutboxDeliveryAttempts.WithLabelValues(string(d.Channel), "delivered").Inc()
+
+			if sendErr != nil {
+				attempt := d.AttemptCount + 1
+				dead := attempt >= d.MaxAttempts
+				nextAt := time.Now().UTC().Add(backoffWithJitter(r.baseBackoff, attempt))
+				_ = r.repo.MarkDeliveryFailed(ctx, d.ID, sanitizeDeliveryError(sendErr), nextAt, dead)
+				if r.metrics != nil {
+					r.metrics.OutboxDeliveryAttempts.WithLabelValues(string(d.Channel), "failed").Inc()
+				}
+				return
+			}
+			_ = r.repo.MarkDeliverySucceeded(ctx, d.ID)
+			if r.metrics != nil {
+				r.metrics.OutboxDeliveryAttempts.WithLabelValues(string(d.Channel), "delivered").Inc()
+			}
+		}()
+	}
+	wg.Wait()
+	return nil
+}
+
+func sanitizeDeliveryError(err error) string {
+	if err == nil {
+		return ""
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		if parsed, parseErr := url.Parse(urlErr.URL); parseErr == nil {
+			parsed.User = nil
+			parsed.RawQuery = ""
+			parsed.Fragment = ""
+			urlErr.URL = parsed.String()
+		} else {
+			urlErr.URL = "[REDACTED]"
 		}
 	}
-	return nil
+	msg := err.Error()
+	if len(msg) > 512 {
+		return msg[:512]
+	}
+	return msg
 }
 
 func (r *OutboxRelay) sendWebhook(ctx context.Context, d domain.NotificationDelivery) error {

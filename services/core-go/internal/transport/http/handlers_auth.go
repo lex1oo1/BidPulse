@@ -21,7 +21,8 @@ type loginRequest struct {
 }
 
 func (s *HTTPServer) handleRegister(w http.ResponseWriter, r *http.Request) {
-	if !s.authIPLimiter.Allow(clientIP(r)) {
+	reqIP := s.clientIP(r)
+	if !s.authIPLimiter.Allow(reqIP) {
 		writeError(w, r, http.StatusTooManyRequests, "RATE_LIMITED", "too many authentication attempts")
 		return
 	}
@@ -42,7 +43,7 @@ func (s *HTTPServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		req.Password,
 		domain.RoleBidder,
 		s.initialBalanceCents,
-		net.ParseIP(clientIP(r)),
+		net.ParseIP(reqIP),
 		r.UserAgent(),
 	)
 	if err != nil {
@@ -60,7 +61,8 @@ func (s *HTTPServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *HTTPServer) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if !s.authIPLimiter.Allow(clientIP(r)) {
+	reqIP := s.clientIP(r)
+	if !s.authIPLimiter.Allow(reqIP) {
 		writeError(w, r, http.StatusTooManyRequests, "RATE_LIMITED", "too many authentication attempts")
 		return
 	}
@@ -74,7 +76,7 @@ func (s *HTTPServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := s.auth.Login(r.Context(), req.Email, req.Password, net.ParseIP(clientIP(r)), r.UserAgent())
+	res, err := s.auth.Login(r.Context(), req.Email, req.Password, net.ParseIP(reqIP), r.UserAgent())
 	if err != nil {
 		writeDomainError(w, r, err)
 		return

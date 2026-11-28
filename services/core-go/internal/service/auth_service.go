@@ -3,12 +3,14 @@ package service
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/mail"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bidpulse/bidpulse/services/core-go/internal/domain"
 	"github.com/bidpulse/bidpulse/services/core-go/internal/repository"
@@ -27,11 +29,12 @@ func init() {
 }
 
 type AuthService struct {
-	users       repository.UserRepository
-	wsTickets   security.WSTicketStore
-	pepper      []byte
-	sessionTTL  time.Duration
-	wsTicketTTL time.Duration
+	users          repository.UserRepository
+	wsTickets      security.WSTicketStore
+	sessionRevoker PubSubPublisher
+	pepper         []byte
+	sessionTTL     time.Duration
+	wsTicketTTL    time.Duration
 }
 
 type AuthSessionResult struct {
@@ -62,13 +65,19 @@ func NewAuthService(
 	}
 }
 
+// SetSessionRevoker configures an optional PubSub publisher to disconnect active WebSockets on logout.
+func (s *AuthService) SetSessionRevoker(pub PubSubPublisher) {
+	s.sessionRevoker = pub
+}
+
 func (s *AuthService) Register(ctx context.Context, email, displayName, password string, role domain.UserRole, initialBalanceCents int64, ip net.IP, userAgent string) (AuthSessionResult, error) {
 	parsedEmail, err := mail.ParseAddress(strings.TrimSpace(email))
-	if err != nil || parsedEmail.Address == "" {
+	if err != nil || parsedEmail.Address == "" || len(parsedEmail.Address) > 254 {
 		return AuthSessionResult{}, fmt.Errorf("%w: invalid email address", domain.ErrInvalidInput)
 	}
 	cleanName := strings.TrimSpace(displayName)
-	if len(cleanName) < 2 || len(cleanName) > 80 {
+	nameRunes := utf8.RuneCountInString(cleanName)
+	if nameRunes < 2 || nameRunes > 80 {
 		return AuthSessionResult{}, fmt.Errorf("%w: display_name must be 2-80 characters", domain.ErrInvalidInput)
 	}
 	if err := domain.ValidatePasswordStrength(password); err != nil {
@@ -118,9 +127,6 @@ func (s *AuthService) Login(ctx context.Context, email, password string, ip net.
 		}
 		return AuthSessionResult{}, domain.ErrUnauthorized
 	}
-	if !user.IsActive || user.DeletedAt != nil {
-		return AuthSessionResult{}, domain.ErrUnauthorized
-	}
 
 	verifyCtx, cancelVerify := context.WithTimeout(ctx, 2*time.Second)
 	ok, err := security.VerifyPasswordContext(verifyCtx, password, user.PasswordHash)
@@ -131,7 +137,7 @@ func (s *AuthService) Login(ctx context.Context, email, password string, ip net.
 		}
 		return AuthSessionResult{}, domain.ErrUnauthorized
 	}
-	if !ok {
+	if !ok || !user.IsActive || user.DeletedAt != nil {
 		return AuthSessionResult{}, domain.ErrUnauthorized
 	}
 
@@ -155,7 +161,23 @@ func (s *AuthService) ValidateCSRF(session domain.UserSession, rawCSRFToken stri
 }
 
 func (s *AuthService) Logout(ctx context.Context, userID uuid.UUID) error {
-	return s.users.RevokeAllUserSessions(ctx, userID)
+	if err := s.users.RevokeAllUserSessions(ctx, userID); err != nil {
+		return err
+	}
+	if s.sessionRevoker != nil {
+		envelope, err := json.Marshal(map[string]any{
+			"schema_version": "1.0.0",
+			"event_type":     "session_revoked",
+			"payload": map[string]any{
+				"user_id":    userID.String(),
+				"revoked_at": time.Now().UTC().Format(time.RFC3339Nano),
+			},
+		})
+		if err == nil {
+			_ = s.sessionRevoker.Publish(ctx, "bidpulse:user:"+userID.String(), envelope)
+		}
+	}
+	return nil
 }
 
 func (s *AuthService) IssueWSTicket(ctx context.Context, user domain.User) (WSTicketResult, error) {
@@ -194,6 +216,9 @@ func (s *AuthService) issueSession(ctx context.Context, user domain.User, ip net
 		return AuthSessionResult{}, err
 	}
 
+	if len(userAgent) > 512 {
+		userAgent = userAgent[:512]
+	}
 	sessID := uuid.New()
 	rawCSRF := s.DeriveSessionCSRF(sessID)
 	expiresAt := time.Now().UTC().Add(s.sessionTTL)

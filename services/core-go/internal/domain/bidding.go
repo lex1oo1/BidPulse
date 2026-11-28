@@ -3,22 +3,49 @@ package domain
 import (
 	"crypto/sha256"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
 
+// MaxAmountCents caps all monetary values at \$10B (well below math.MaxInt64) to prevent arithmetic wraparound.
+const MaxAmountCents int64 = 1_000_000_000_000
+
 var (
 	currencyRegex       = regexp.MustCompile(`^[A-Z]{3}$`)
 	idempotencyKeyRegex = regexp.MustCompile(`^[A-Za-z0-9_.:-]{16,128}$`)
 )
 
+// CheckedAddInt64 adds two non-negative int64 values without signed overflow.
+func CheckedAddInt64(a, b int64) (int64, error) {
+	if a < 0 || b < 0 {
+		return 0, fmt.Errorf("%w: monetary operands must be non-negative", ErrInvalidInput)
+	}
+	if a > math.MaxInt64-b {
+		return 0, fmt.Errorf("%w: monetary value overflows int64", ErrInvalidInput)
+	}
+	return a + b, nil
+}
+
+// ValidateAmountCents validates that a monetary amount is positive and within MaxAmountCents.
+func ValidateAmountCents(amount int64) error {
+	if amount <= 0 || amount > MaxAmountCents {
+		return fmt.Errorf("%w: amount_cents must be between 1 and %d", ErrInvalidInput, MaxAmountCents)
+	}
+	return nil
+}
+
 func MinNextBidCents(auction Auction) int64 {
 	if auction.BidCount == 0 {
 		return auction.StartingPriceCents
 	}
-	return auction.CurrentPriceCents + auction.MinIncrementCents
+	sum, err := CheckedAddInt64(auction.CurrentPriceCents, auction.MinIncrementCents)
+	if err != nil {
+		return math.MaxInt64
+	}
+	return sum
 }
 
 func EvaluateAntiSniping(auction Auction, now time.Time) (time.Time, bool, int32) {

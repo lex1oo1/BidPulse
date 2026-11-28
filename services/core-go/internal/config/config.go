@@ -2,10 +2,13 @@ package config
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -36,12 +39,12 @@ type Config struct {
 	BotFleetURL                string
 	BotFleetToken              string
 	AllowedOrigins             []string
+	TrustedProxyCIDRs          []*net.IPNet
 	SessionHashPepper          []byte
 	WebhookEncryptionKey       []byte
 	SessionTTL                 time.Duration
 	WSTicketTTL                time.Duration
 	ShutdownTimeout            time.Duration
-	CookieSecure               bool
 	InitialVirtualBalanceCents int64
 }
 
@@ -84,15 +87,6 @@ func Load(logger *slog.Logger) (Config, error) {
 		return Config{}, err
 	}
 
-	cookieSecure := appEnv == "production"
-	if rawCookieSecure := strings.TrimSpace(os.Getenv("COOKIE_SECURE")); rawCookieSecure != "" {
-		parsed, parseErr := strconv.ParseBool(rawCookieSecure)
-		if parseErr != nil {
-			return Config{}, fmt.Errorf("invalid COOKIE_SECURE %q: %w", rawCookieSecure, parseErr)
-		}
-		cookieSecure = parsed
-	}
-
 	var initialBalanceCents int64
 	if appEnv != "production" {
 		initialBalanceCents = 1_000_000
@@ -130,7 +124,7 @@ func Load(logger *slog.Logger) (Config, error) {
 		return Config{}, errors.New("WEBHOOK_ENCRYPTION_KEY must resolve to exactly 32 bytes")
 	}
 
-	dbURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
+	dbURL := resolveDatabaseURL()
 	redisAddr := strings.TrimSpace(os.Getenv("REDIS_ADDR"))
 	redisPassword := os.Getenv("REDIS_PASSWORD")
 	redisTLSEnabled := appEnv == "production"
@@ -147,6 +141,8 @@ func Load(logger *slog.Logger) (Config, error) {
 	grpcTLSCertFile := strings.TrimSpace(os.Getenv("GRPC_TLS_CERT_FILE"))
 	grpcTLSKeyFile := strings.TrimSpace(os.Getenv("GRPC_TLS_KEY_FILE"))
 	grpcTLSCAFile := strings.TrimSpace(os.Getenv("GRPC_TLS_CA_FILE"))
+	botFleetURL := strings.TrimSpace(os.Getenv("BOT_FLEET_URL"))
+	botFleetToken := strings.TrimSpace(os.Getenv("BOT_FLEET_TOKEN"))
 
 	if appEnv == "production" {
 		if dbURL == "" {
@@ -167,6 +163,9 @@ func Load(logger *slog.Logger) (Config, error) {
 		if grpcTLSCertFile == "" || grpcTLSKeyFile == "" || grpcTLSCAFile == "" {
 			return Config{}, errors.New("GRPC_TLS_CERT_FILE, GRPC_TLS_KEY_FILE, and GRPC_TLS_CA_FILE are required in production")
 		}
+		if botFleetURL != "" && len(botFleetToken) < 32 {
+			return Config{}, errors.New("BOT_FLEET_TOKEN must be at least 32 characters when BOT_FLEET_URL is set in production")
+		}
 	}
 
 	originsRaw := getEnvOrDefault("ALLOWED_ORIGINS", "http://127.0.0.1:3000,http://localhost:3000")
@@ -176,6 +175,11 @@ func Load(logger *slog.Logger) (Config, error) {
 		if trimmed != "" {
 			allowedOrigins = append(allowedOrigins, trimmed)
 		}
+	}
+
+	trustedProxies, err := parseTrustedProxies(os.Getenv("TRUSTED_PROXY_CIDRS"))
+	if err != nil {
+		return Config{}, err
 	}
 
 	return Config{
@@ -197,17 +201,82 @@ func Load(logger *slog.Logger) (Config, error) {
 		SMTPHost:                   getEnvOrDefault("SMTP_HOST", "127.0.0.1"),
 		SMTPPort:                   smtpPort,
 		SMTPFrom:                   getEnvOrDefault("SMTP_FROM", "noreply@bidpulse.local"),
-		BotFleetURL:                strings.TrimSpace(os.Getenv("BOT_FLEET_URL")),
-		BotFleetToken:              strings.TrimSpace(os.Getenv("BOT_FLEET_TOKEN")),
+		BotFleetURL:                botFleetURL,
+		BotFleetToken:              botFleetToken,
 		AllowedOrigins:             allowedOrigins,
+		TrustedProxyCIDRs:          trustedProxies,
 		SessionHashPepper:          pepper,
 		WebhookEncryptionKey:       webhookKey,
 		SessionTTL:                 sessionTTL,
 		WSTicketTTL:                wsTicketTTL,
 		ShutdownTimeout:            shutdownTimeout,
-		CookieSecure:               cookieSecure,
 		InitialVirtualBalanceCents: initialBalanceCents,
 	}, nil
+}
+
+func resolveDatabaseURL() string {
+	if direct := strings.TrimSpace(os.Getenv("DATABASE_URL")); direct != "" {
+		return direct
+	}
+	pgHost := strings.TrimSpace(os.Getenv("PGHOST"))
+	if pgHost == "" {
+		return ""
+	}
+	pgPort := strings.TrimSpace(os.Getenv("PGPORT"))
+	if pgPort == "" {
+		pgPort = "5432"
+	}
+	pgUser := strings.TrimSpace(os.Getenv("PGUSER"))
+	pgPass := os.Getenv("PGPASSWORD")
+	pgDB := strings.TrimSpace(os.Getenv("PGDATABASE"))
+	pgSSL := strings.TrimSpace(os.Getenv("PGSSLMODE"))
+	if pgSSL == "" {
+		pgSSL = "disable"
+	}
+	u := &url.URL{
+		Scheme: "postgres",
+		Host:   net.JoinHostPort(pgHost, pgPort),
+		Path:   "/" + pgDB,
+	}
+	if pgUser != "" {
+		u.User = url.UserPassword(pgUser, pgPass)
+	}
+	q := url.Values{}
+	q.Set("sslmode", pgSSL)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func parseTrustedProxies(raw string) ([]*net.IPNet, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	var nets []*net.IPNet
+	for _, entry := range strings.Split(trimmed, ",") {
+		cidr := strings.TrimSpace(entry)
+		if cidr == "" {
+			continue
+		}
+		if !strings.Contains(cidr, "/") {
+			ip := net.ParseIP(cidr)
+			if ip == nil {
+				return nil, fmt.Errorf("invalid TRUSTED_PROXY_CIDRS entry %q", cidr)
+			}
+			bits := 32
+			if ip.To4() == nil {
+				bits = 128
+			}
+			nets = append(nets, &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)})
+			continue
+		}
+		_, ipNet, err := net.ParseCIDR(cidr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid TRUSTED_PROXY_CIDRS entry %q: %w", cidr, err)
+		}
+		nets = append(nets, ipNet)
+	}
+	return nets, nil
 }
 
 func resolveSecretBytes(raw, envName, appEnv string, expectedLen int, logger *slog.Logger) ([]byte, error) {
@@ -230,13 +299,21 @@ func resolveSecretBytes(raw, envName, appEnv string, expectedLen int, logger *sl
 	}
 
 	if decoded, err := hex.DecodeString(trimmed); err == nil && len(decoded) >= expectedLen {
-		return decoded[:expectedLen], nil
+		if len(decoded) == expectedLen {
+			return decoded, nil
+		}
+		sum := sha256.Sum256(decoded)
+		return sum[:], nil
 	}
 	rawBytes := []byte(trimmed)
 	if len(rawBytes) < expectedLen {
 		return nil, fmt.Errorf("%s must be at least %d bytes (or %d hex chars)", envName, expectedLen, expectedLen*2)
 	}
-	return rawBytes[:expectedLen], nil
+	if len(rawBytes) == expectedLen {
+		return rawBytes, nil
+	}
+	sum := sha256.Sum256(rawBytes)
+	return sum[:], nil
 }
 
 func getEnvOrDefault(key, fallback string) string {

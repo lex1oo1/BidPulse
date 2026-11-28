@@ -373,3 +373,85 @@ func TestAntiSnipingSettlementAndOutboxRelay(t *testing.T) {
 		t.Fatal("expected X-BidPulse-Signature-256 header on webhook")
 	}
 }
+
+func TestReservePriceNotMetReleasesEscrow(t *testing.T) {
+	ctx := context.Background()
+	store, auth, auctions, wallets, _ := setupTestEnv(t)
+
+	seller, err := auth.Register(ctx, "reserve-seller@bidpulse.test", "Seller", "seller-strong-password-123", domain.RoleAdmin, 0, nil, "")
+	if err != nil {
+		t.Fatalf("register seller: %v", err)
+	}
+	bidder, err := auth.Register(ctx, "reserve-bidder@bidpulse.test", "Bidder", "bidder-strong-password-123", domain.RoleBidder, 20_000, nil, "")
+	if err != nil {
+		t.Fatalf("register bidder: %v", err)
+	}
+
+	now := time.Now().UTC()
+	reserve := int64(5_000)
+	auction, err := auctions.CreateAuction(ctx, domain.CreateAuctionInput{
+		SellerID:           seller.User.ID,
+		Title:              "Reserve Watch",
+		Condition:          domain.ConditionMint,
+		Currency:           "USD",
+		StartingPriceCents: 1_000,
+		MinIncrementCents:  100,
+		ReservePriceCents:  &reserve,
+		StartsAt:           now.Add(-time.Minute),
+		EndsAt:             now.Add(20 * time.Second),
+		IdempotencyKey:     "create-reserve-idemp-key-01",
+	})
+	if err != nil {
+		t.Fatalf("create auction: %v", err)
+	}
+
+	bidRes, err := auctions.PlaceBid(ctx, domain.PlaceBidInput{
+		AuctionID: auction.ID, BidderID: bidder.User.ID, AmountCents: 2_000, IdempotencyKey: "reserve-bid-key-0001",
+	})
+	if err != nil || !bidRes.Accepted {
+		t.Fatalf("place bid below reserve: res=%+v err=%v", bidRes, err)
+	}
+
+	store.SetClockOffset(30 * time.Second)
+	settled, err := auctions.SettleAuction(ctx, auction.ID, "settle-reserve-idemp-key-01", "trace-reserve")
+	if err != nil {
+		t.Fatalf("settle reserve auction: %v", err)
+	}
+	if settled.Status != domain.AuctionStatusNoBids || settled.WinnerID != nil {
+		t.Fatalf("expected NO_BIDS without winner when reserve unmet, got %+v", settled)
+	}
+
+	wb, _ := wallets.GetWallet(ctx, bidder.User.ID)
+	ws, _ := wallets.GetWallet(ctx, seller.User.ID)
+	if wb.AvailableCents != 20_000 || wb.LockedCents != 0 {
+		t.Fatalf("expected bidder escrow to be released, got %+v", wb)
+	}
+	if ws.AvailableCents != 0 {
+		t.Fatalf("expected seller proceeds to remain 0, got %+v", ws)
+	}
+}
+
+func TestDepositIdempotencyAndConflict(t *testing.T) {
+	ctx := context.Background()
+	_, auth, _, wallets, _ := setupTestEnv(t)
+
+	user, err := auth.Register(ctx, "deposit@bidpulse.test", "Depositor", "depositor-strong-pass-123", domain.RoleBidder, 1_000, nil, "")
+	if err != nil {
+		t.Fatalf("register user: %v", err)
+	}
+
+	key := "deposit-idemp-key-00001"
+	w1, err := wallets.Deposit(ctx, user.User.ID, 2_500, key)
+	if err != nil || w1.AvailableCents != 3_500 {
+		t.Fatalf("first deposit failed: w=%+v err=%v", w1, err)
+	}
+
+	w2, err := wallets.Deposit(ctx, user.User.ID, 2_500, key)
+	if err != nil || w2.AvailableCents != 3_500 {
+		t.Fatalf("idempotent deposit replay failed or double-credited: w=%+v err=%v", w2, err)
+	}
+
+	if _, err := wallets.Deposit(ctx, user.User.ID, 5_000, key); !errors.Is(err, domain.ErrIdempotencyConflict) {
+		t.Fatalf("expected ErrIdempotencyConflict on reused deposit key with new amount, got %v", err)
+	}
+}

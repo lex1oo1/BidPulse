@@ -83,6 +83,7 @@ type DeliveryStatus string
 
 const (
 	DeliveryPending    DeliveryStatus = "PENDING"
+	DeliveryProcessing DeliveryStatus = "PROCESSING"
 	DeliveryDelivered  DeliveryStatus = "DELIVERED"
 	DeliveryFailed     DeliveryStatus = "FAILED"
 	DeliveryDeadLetter DeliveryStatus = "DEAD_LETTER"
