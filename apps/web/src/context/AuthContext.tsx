@@ -2,11 +2,11 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { apiClient, setInMemoryCsrfToken } from "@/lib/api-client";
-import type { AuthUser, Wallet } from "@/lib/contracts";
+import type { AuthUser, SessionUser, Wallet } from "@/lib/contracts";
 import { sharedSocket } from "@/lib/phoenix-socket";
 
 interface AuthContextValue {
-  user: AuthUser | null;
+  user: SessionUser | null;
   wallet: Wallet | null;
   loading: boolean;
   refreshWallet: () => Promise<void>;
@@ -17,8 +17,16 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function toSessionUser(authed: AuthUser): SessionUser {
+  return {
+    user_id: authed.user_id,
+    display_name: authed.display_name,
+    role: authed.role,
+  };
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(null);
+  const [user, setUser] = useState<SessionUser | null>(null);
   const [wallet, setWallet] = useState<Wallet | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -35,7 +43,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const me = await apiClient.me();
       setInMemoryCsrfToken(me.csrf_token);
-      setUser(me);
+      setUser(toSessionUser(me));
       await refreshWallet();
     } catch {
       setInMemoryCsrfToken("");
@@ -54,7 +62,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (email: string, password: string) => {
       const authed = await apiClient.login({ email, password });
       setInMemoryCsrfToken(authed.csrf_token);
-      setUser(authed);
+      setUser(toSessionUser(authed));
       await refreshWallet();
     },
     [refreshWallet]
@@ -68,7 +76,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         password,
       });
       setInMemoryCsrfToken(authed.csrf_token);
-      setUser(authed);
+      setUser(toSessionUser(authed));
       await refreshWallet();
     },
     [refreshWallet]

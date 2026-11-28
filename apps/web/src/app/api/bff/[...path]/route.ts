@@ -1,10 +1,50 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  getCoreApiBaseUrl,
+  buildSafeCoreUrl,
   isMethodAllowed,
   validateBffSegments,
   validateSameOriginMutation,
 } from "@/lib/bff";
+
+const MAX_REQUEST_BODY_BYTES = 1 * 1024 * 1024;
+const MAX_RESPONSE_BODY_BYTES = 5 * 1024 * 1024;
+const UPSTREAM_TIMEOUT_MS = 15_000;
+
+async function readBodyWithLimit(resp: Response, maxBytes: number): Promise<Uint8Array | null> {
+  if (!resp.body) {
+    const buf = new Uint8Array(await resp.arrayBuffer());
+    return buf.byteLength > maxBytes ? null : buf;
+  }
+  const reader = resp.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (!value) {
+        continue;
+      }
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return combined;
+}
 
 const FORWARDED_REQ_HEADERS = [
   "cookie",
@@ -35,7 +75,14 @@ async function proxyRequest(
     );
   }
 
-  const targetUrl = `${getCoreApiBaseUrl()}${validated.path}${request.nextUrl.search}`;
+  const targetUrl = buildSafeCoreUrl(validated.path, request.nextUrl.search);
+  if (!targetUrl) {
+    return NextResponse.json(
+      { code: "INVALID_PATH", message: "invalid upstream target" },
+      { status: 400, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
   const headers = new Headers();
   for (const name of FORWARDED_REQ_HEADERS) {
     const val = request.headers.get(name);
@@ -45,7 +92,20 @@ async function proxyRequest(
   }
 
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
+  const contentLength = Number(request.headers.get("content-length") ?? "0");
+  if (hasBody && Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BODY_BYTES) {
+    return NextResponse.json(
+      { code: "PAYLOAD_TOO_LARGE", message: "request body too large" },
+      { status: 413, headers: { "Cache-Control": "no-store" } }
+    );
+  }
   const body = hasBody ? await request.arrayBuffer() : undefined;
+  if (body && body.byteLength > MAX_REQUEST_BODY_BYTES) {
+    return NextResponse.json(
+      { code: "PAYLOAD_TOO_LARGE", message: "request body too large" },
+      { status: 413, headers: { "Cache-Control": "no-store" } }
+    );
+  }
   const hasNonEmptyBody = Boolean(body && body.byteLength > 0);
 
   const originGuard = validateSameOriginMutation({
@@ -72,17 +132,35 @@ async function proxyRequest(
       body: body && body.byteLength > 0 ? body : undefined,
       cache: "no-store",
       redirect: "manual",
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
-  } catch {
+  } catch (err) {
+    const isTimeout =
+      err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
     return NextResponse.json(
-      { code: "UPSTREAM_UNAVAILABLE", message: "core API unavailable" },
-      { status: 502, headers: { "Cache-Control": "no-store" } }
+      {
+        code: isTimeout ? "UPSTREAM_TIMEOUT" : "UPSTREAM_UNAVAILABLE",
+        message: isTimeout ? "core API request timed out" : "core API unavailable",
+      },
+      { status: isTimeout ? 504 : 502, headers: { "Cache-Control": "no-store" } }
     );
   }
 
   const respHeaders = new Headers();
   respHeaders.set("Cache-Control", "no-store");
   const contentType = upstream.headers.get("content-type");
+  const normalizedCT = contentType?.toLowerCase() ?? "";
+  if (
+    upstream.status !== 204 &&
+    !normalizedCT.includes("application/json") &&
+    !normalizedCT.includes("application/problem+json")
+  ) {
+    await upstream.body?.cancel();
+    return NextResponse.json(
+      { code: "INVALID_UPSTREAM_RESPONSE", message: "invalid upstream response type" },
+      { status: 502, headers: { "Cache-Control": "no-store" } }
+    );
+  }
   if (contentType) {
     respHeaders.set("Content-Type", contentType);
   }
@@ -95,7 +173,17 @@ async function proxyRequest(
     respHeaders.append("Set-Cookie", cookie);
   }
 
-  const respBody = upstream.status === 204 ? null : await upstream.arrayBuffer();
+  let respBody: BodyInit | null = null;
+  if (upstream.status !== 204) {
+    const limited = await readBodyWithLimit(upstream, MAX_RESPONSE_BODY_BYTES);
+    if (!limited) {
+      return NextResponse.json(
+        { code: "UPSTREAM_RESPONSE_TOO_LARGE", message: "upstream response exceeded size limit" },
+        { status: 502, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    respBody = limited.buffer.slice(limited.byteOffset, limited.byteOffset + limited.byteLength) as ArrayBuffer;
+  }
   return new NextResponse(respBody, {
     status: upstream.status,
     headers: respHeaders,
