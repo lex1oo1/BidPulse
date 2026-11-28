@@ -77,7 +77,9 @@ defmodule RealtimeElixir.CoreClient.GRPCConnection do
   end
 
   defp attempt_connect(state) do
-    case GRPC.Stub.connect(state.addr, adapter: GRPC.Client.Adapters.Mint) do
+    connect_opts = build_connect_opts()
+
+    case GRPC.Stub.connect(state.addr, connect_opts) do
       {:ok, channel} ->
         Logger.info("Connected gRPC channel to core-go at #{state.addr}")
         %{state | channel: channel}
@@ -91,4 +93,27 @@ defmodule RealtimeElixir.CoreClient.GRPCConnection do
         %{state | channel: nil}
     end
   end
+
+  defp build_connect_opts do
+    base = [adapter: GRPC.Client.Adapters.Mint]
+
+    if Application.get_env(:realtime_elixir, :core_grpc_tls, false) do
+      ca_file = Application.get_env(:realtime_elixir, :core_grpc_ca_file) || CAStore.file_path()
+      cert_file = Application.get_env(:realtime_elixir, :core_grpc_cert_file)
+      key_file = Application.get_env(:realtime_elixir, :core_grpc_key_file)
+
+      ssl_opts =
+        [verify: :verify_peer, cacertfile: String.to_charlist(ca_file)]
+        |> maybe_put_ssl_opt(:certfile, cert_file)
+        |> maybe_put_ssl_opt(:keyfile, key_file)
+
+      Keyword.put(base, :cred, GRPC.Credential.new(ssl: ssl_opts))
+    else
+      base
+    end
+  end
+
+  defp maybe_put_ssl_opt(opts, _key, nil), do: opts
+  defp maybe_put_ssl_opt(opts, _key, ""), do: opts
+  defp maybe_put_ssl_opt(opts, key, path), do: Keyword.put(opts, key, String.to_charlist(path))
 end

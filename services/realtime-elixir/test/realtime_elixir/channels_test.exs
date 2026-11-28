@@ -1,9 +1,18 @@
 defmodule RealtimeElixirWeb.ChannelsTest do
   use RealtimeElixirWeb.ChannelCase, async: false
 
-  alias RealtimeElixir.Auctions.AuctionSupervisor
+  import Plug.Test
+
+  alias RealtimeElixir.Auctions.{AuctionRegistry, AuctionSupervisor}
   alias RealtimeElixir.FakeCoreClient
-  alias RealtimeElixirWeb.{AuctionChannel, LobbyChannel, UserChannel, UserSocket}
+
+  alias RealtimeElixirWeb.{
+    AuctionChannel,
+    AuthWebSocketPlug,
+    LobbyChannel,
+    UserChannel,
+    UserSocket
+  }
 
   defp seed_active_auction(auction_id) do
     now = DateTime.utc_now()
@@ -30,9 +39,13 @@ defmodule RealtimeElixirWeb.ChannelsTest do
     })
   end
 
-  test "UserSocket enforces single-use ws_ticket authentication" do
+  defp connect_with_ticket(ticket) do
+    connect(UserSocket, %{}, connect_info: %{x_headers: [{"x-bidpulse-ws-ticket", ticket}]})
+  end
+
+  test "UserSocket enforces single-use ws_ticket via connect_info and rejects query strings" do
     assert :error = connect(UserSocket, %{})
-    assert :error = connect(UserSocket, %{"ws_ticket" => "invalid-ticket"})
+    assert :error = connect_with_ticket("invalid-ticket")
 
     FakeCoreClient.put_ticket("single-use-ticket-1", %{
       user_id: "user-1",
@@ -40,12 +53,33 @@ defmodule RealtimeElixirWeb.ChannelsTest do
       display_name: "Alice"
     })
 
-    assert {:ok, socket} = connect(UserSocket, %{"ws_ticket" => "single-use-ticket-1"})
+    # Query-string tickets must be rejected even if the ticket would otherwise be valid
+    assert :error = connect(UserSocket, %{"ws_ticket" => "single-use-ticket-1"})
+
+    assert {:ok, socket} = connect_with_ticket("single-use-ticket-1")
     assert socket.assigns.user_id == "user-1"
     assert UserSocket.id(socket) == "users_socket:user-1"
 
     # Replaying the exact same ticket MUST be rejected
-    assert :error = connect(UserSocket, %{"ws_ticket" => "single-use-ticket-1"})
+    assert :error = connect_with_ticket("single-use-ticket-1")
+  end
+
+  test "AuthWebSocketPlug extracts subprotocol ticket, prevents spoofing, and blocks query tickets" do
+    query_conn = conn(:get, "/socket/websocket?vsn=2.0.0&ws_ticket=leak")
+    assert {:error, :query_ticket_forbidden, _} = AuthWebSocketPlug.prepare_ws_conn(query_conn)
+
+    ws_conn =
+      conn(:get, "/socket/websocket?vsn=2.0.0")
+      |> Plug.Conn.put_req_header("x-bidpulse-ws-ticket", "spoofed-header")
+      |> Plug.Conn.put_req_header(
+        "sec-websocket-protocol",
+        "bidpulse.v1, bidpulse-ticket.secret123"
+      )
+
+    assert {:ok, prepared} = AuthWebSocketPlug.prepare_ws_conn(ws_conn)
+    assert {"x-bidpulse-ws-ticket", "secret123"} in prepared.req_headers
+    refute {"x-bidpulse-ws-ticket", "spoofed-header"} in prepared.req_headers
+    assert {"sec-websocket-protocol", "bidpulse.v1"} in prepared.req_headers
   end
 
   test "AuctionChannel tracks Presence, broadcasts bids, rejects low bids, and rate limits" do
@@ -61,8 +95,8 @@ defmodule RealtimeElixirWeb.ChannelsTest do
 
     FakeCoreClient.put_ticket("t-bob", %{user_id: "bob-1", role: "bidder", display_name: "Bob"})
 
-    {:ok, s_alice} = connect(UserSocket, %{"ws_ticket" => "t-alice"})
-    {:ok, s_bob} = connect(UserSocket, %{"ws_ticket" => "t-bob"})
+    {:ok, s_alice} = connect_with_ticket("t-alice")
+    {:ok, s_bob} = connect_with_ticket("t-bob")
 
     {:ok, snap, ch_alice} = subscribe_and_join(s_alice, AuctionChannel, "auction:#{auction_id}")
     assert snap["title"] == "Channel Test Auction"
@@ -121,13 +155,38 @@ defmodule RealtimeElixirWeb.ChannelsTest do
     assert_reply(ref_limited, :error, %{"reason" => "RATE_LIMITED"})
   end
 
+  test "AuctionChannel does not spawn AuctionServer for non-existent UUIDs and normalizes UUID casing" do
+    missing_id = "99999999-9999-4999-8999-999999999999"
+    existing_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    seed_active_auction(existing_id)
+    on_exit(fn -> AuctionSupervisor.stop_auction(existing_id) end)
+
+    FakeCoreClient.put_ticket("t-case", %{
+      user_id: "case-user",
+      role: "bidder",
+      display_name: "CaseUser"
+    })
+
+    {:ok, socket} = connect_with_ticket("t-case")
+
+    assert {:error, %{reason: "auction_unavailable"}} =
+             subscribe_and_join(socket, AuctionChannel, "auction:#{missing_id}")
+
+    assert :error = AuctionRegistry.lookup(missing_id)
+
+    assert {:ok, _snap, _ch} =
+             subscribe_and_join(socket, AuctionChannel, "auction:#{String.upcase(existing_id)}")
+
+    assert {:ok, _pid} = AuctionRegistry.lookup(existing_id)
+  end
+
   test "UserChannel enforces ownership and delivers notifications across user sessions" do
     FakeCoreClient.put_ticket("t-u1a", %{user_id: "user-A", role: "bidder", display_name: "UserA"})
 
     FakeCoreClient.put_ticket("t-u1b", %{user_id: "user-A", role: "bidder", display_name: "UserA"})
 
-    {:ok, s1} = connect(UserSocket, %{"ws_ticket" => "t-u1a"})
-    {:ok, s2} = connect(UserSocket, %{"ws_ticket" => "t-u1b"})
+    {:ok, s1} = connect_with_ticket("t-u1a")
+    {:ok, s2} = connect_with_ticket("t-u1b")
 
     assert {:error, %{reason: "forbidden"}} = subscribe_and_join(s1, UserChannel, "user:user-B")
     assert {:ok, _, _ch1} = subscribe_and_join(s1, UserChannel, "user:user-A")

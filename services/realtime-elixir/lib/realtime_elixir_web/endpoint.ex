@@ -1,13 +1,7 @@
 defmodule RealtimeElixirWeb.Endpoint do
   use Phoenix.Endpoint, otp_app: :realtime_elixir
 
-  socket("/socket", RealtimeElixirWeb.UserSocket,
-    websocket: [
-      check_origin: {__MODULE__, :check_origin?, []},
-      timeout: 45_000
-    ],
-    longpoll: false
-  )
+  plug(RealtimeElixirWeb.AuthWebSocketPlug)
 
   plug(Plug.RequestId)
   plug(Plug.Telemetry, event_prefix: [:phoenix, :endpoint])

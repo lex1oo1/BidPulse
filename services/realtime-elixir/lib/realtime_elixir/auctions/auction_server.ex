@@ -13,9 +13,21 @@ defmodule RealtimeElixir.Auctions.AuctionServer do
 
   @ending_soon_threshold_sec 60
   @max_settle_retries 5
-  @hydrate_retry_ms 1_000
+  @max_hydrate_retries 5
+  @hydrate_retry_base_ms 500
+  @default_settled_ttl_ms 60_000
 
-  def child_spec(auction_id) do
+  def child_spec({auction_id, _snapshot} = arg) when is_binary(auction_id) do
+    %{
+      id: {__MODULE__, auction_id},
+      start: {__MODULE__, :start_link, [arg]},
+      restart: :transient,
+      shutdown: 5_000,
+      type: :worker
+    }
+  end
+
+  def child_spec(auction_id) when is_binary(auction_id) do
     %{
       id: {__MODULE__, auction_id},
       start: {__MODULE__, :start_link, [auction_id]},
@@ -25,7 +37,11 @@ defmodule RealtimeElixir.Auctions.AuctionServer do
     }
   end
 
-  def start_link(auction_id) do
+  def start_link({auction_id, _snapshot} = arg) when is_binary(auction_id) do
+    GenServer.start_link(__MODULE__, arg, name: AuctionRegistry.via_tuple(auction_id))
+  end
+
+  def start_link(auction_id) when is_binary(auction_id) do
     GenServer.start_link(__MODULE__, auction_id, name: AuctionRegistry.via_tuple(auction_id))
   end
 
@@ -51,13 +67,38 @@ defmodule RealtimeElixir.Auctions.AuctionServer do
   end
 
   @impl true
-  def init(auction_id) do
+  def init({auction_id, snapshot}) when is_binary(auction_id) and is_map(snapshot) do
+    Logger.metadata(auction_id: auction_id)
+
+    state =
+      %{
+        auction_id: auction_id,
+        hydrated: true,
+        snapshot: snapshot,
+        hydrate_ref: nil,
+        hydrate_attempts: 0,
+        idle_stop_ref: nil,
+        ending_soon_ref: nil,
+        ending_soon_sent: false,
+        settle_ref: nil,
+        settle_attempts: 0
+      }
+      |> schedule_timers()
+      |> maybe_schedule_idle_shutdown()
+
+    {:ok, state}
+  end
+
+  def init(auction_id) when is_binary(auction_id) do
     Logger.metadata(auction_id: auction_id)
 
     state = %{
       auction_id: auction_id,
       hydrated: false,
       snapshot: nil,
+      hydrate_ref: nil,
+      hydrate_attempts: 0,
+      idle_stop_ref: nil,
       ending_soon_ref: nil,
       ending_soon_sent: false,
       settle_ref: nil,
@@ -69,17 +110,24 @@ defmodule RealtimeElixir.Auctions.AuctionServer do
 
   @impl true
   def handle_continue(:hydrate, state) do
-    {:noreply, hydrate_from_core(state)}
+    case hydrate_from_core(state) do
+      {:ok, new_state} -> {:noreply, new_state}
+      {:retry, new_state} -> {:noreply, new_state}
+      {:stop, :normal, new_state} -> {:stop, :normal, new_state}
+    end
   end
 
   @impl true
   def handle_call(:get_snapshot, _from, %{hydrated: false} = state) do
-    new_state = hydrate_from_core(state)
+    case hydrate_from_core(state) do
+      {:ok, new_state} ->
+        {:reply, {:ok, build_client_snapshot(new_state)}, new_state}
 
-    if new_state.hydrated do
-      {:reply, {:ok, build_client_snapshot(new_state)}, new_state}
-    else
-      {:reply, {:error, :unavailable}, new_state}
+      {:retry, new_state} ->
+        {:reply, {:error, :unavailable}, new_state}
+
+      {:stop, :normal, new_state} ->
+        {:stop, :normal, {:error, :not_found}, new_state}
     end
   end
 
@@ -89,9 +137,11 @@ defmodule RealtimeElixir.Auctions.AuctionServer do
 
   @impl true
   def handle_cast({:apply_bid_accepted, event}, %{hydrated: false} = state) do
-    state
-    |> hydrate_from_core()
-    |> do_apply_bid_accepted(event)
+    case hydrate_from_core(state) do
+      {:ok, new_state} -> do_apply_bid_accepted(new_state, event)
+      {:retry, new_state} -> {:noreply, new_state}
+      {:stop, :normal, new_state} -> {:stop, :normal, new_state}
+    end
   end
 
   def handle_cast({:apply_bid_accepted, event}, state) do
@@ -106,8 +156,20 @@ defmodule RealtimeElixir.Auctions.AuctionServer do
   end
 
   @impl true
+  def handle_info(:retry_hydrate, %{hydrated: true} = state) do
+    {:noreply, %{state | hydrate_ref: nil}}
+  end
+
   def handle_info(:retry_hydrate, state) do
-    {:noreply, hydrate_from_core(state)}
+    case hydrate_from_core(%{state | hydrate_ref: nil}) do
+      {:ok, new_state} -> {:noreply, new_state}
+      {:retry, new_state} -> {:noreply, new_state}
+      {:stop, :normal, new_state} -> {:stop, :normal, new_state}
+    end
+  end
+
+  def handle_info(:idle_shutdown, state) do
+    {:stop, :normal, %{state | idle_stop_ref: nil}}
   end
 
   def handle_info(:ending_soon_tick, %{snapshot: %{status: "ACTIVE"}} = state) do
@@ -268,6 +330,7 @@ defmodule RealtimeElixir.Auctions.AuctionServer do
       state
       |> cancel_timers()
       |> Map.put(:snapshot, updated_snapshot)
+      |> maybe_schedule_idle_shutdown()
     else
       state
     end
@@ -316,19 +379,67 @@ defmodule RealtimeElixir.Auctions.AuctionServer do
           "Hydrated auction state (status=#{snapshot.status}, version=#{snapshot.version})"
         end)
 
-        %{state | hydrated: true, snapshot: snapshot}
-        |> schedule_timers()
+        if state.hydrate_ref, do: Process.cancel_timer(state.hydrate_ref)
+
+        new_state =
+          %{state | hydrated: true, snapshot: snapshot, hydrate_ref: nil, hydrate_attempts: 0}
+          |> schedule_timers()
+          |> maybe_schedule_idle_shutdown()
+
+        {:ok, new_state}
+
+      {:error, :not_found} ->
+        Logger.info("Stopping AuctionServer for non-existent auction",
+          auction_id: state.auction_id
+        )
+
+        {:stop, :normal, state}
 
       {:error, reason} ->
-        Logger.warning("Hydration failed",
+        schedule_hydrate_retry(state, reason)
+    end
+  end
+
+  defp schedule_hydrate_retry(state, reason) do
+    attempt = state.hydrate_attempts + 1
+
+    cond do
+      state.hydrate_ref != nil ->
+        {:retry, state}
+
+      attempt > @max_hydrate_retries ->
+        Logger.warning("Hydration exhausted retries; stopping AuctionServer",
           auction_id: state.auction_id,
           reason: inspect(reason)
         )
 
-        Process.send_after(self(), :retry_hydrate, @hydrate_retry_ms)
-        state
+        {:stop, :normal, state}
+
+      true ->
+        backoff_ms = trunc(:math.pow(2, attempt - 1) * @hydrate_retry_base_ms)
+
+        Logger.warning("Hydration failed; scheduling retry",
+          auction_id: state.auction_id,
+          reason: inspect(reason)
+        )
+
+        ref = Process.send_after(self(), :retry_hydrate, backoff_ms)
+        {:retry, %{state | hydrate_ref: ref, hydrate_attempts: attempt}}
     end
   end
+
+  defp maybe_schedule_idle_shutdown(%{snapshot: %{status: status}} = state)
+       when status in ["SETTLED", "NO_BIDS", "CANCELLED"] do
+    if state.idle_stop_ref, do: Process.cancel_timer(state.idle_stop_ref)
+
+    ttl_ms =
+      Application.get_env(:realtime_elixir, :settled_auction_ttl_ms, @default_settled_ttl_ms)
+
+    ref = Process.send_after(self(), :idle_shutdown, ttl_ms)
+    %{state | idle_stop_ref: ref}
+  end
+
+  defp maybe_schedule_idle_shutdown(state), do: state
 
   defp schedule_timers(%{snapshot: %{status: "ACTIVE"}} = state) do
     state = cancel_timers(state)

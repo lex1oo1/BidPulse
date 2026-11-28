@@ -175,4 +175,25 @@ defmodule RealtimeElixir.AuctionServerTest do
 
     assert FakeCoreClient.get_ending_soon_count(auction_id) == 1
   end
+
+  test "stops cleanly when core-go reports :not_found during hydration" do
+    missing_id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    {:ok, pid} = AuctionSupervisor.ensure_started(missing_id)
+    ref = Process.monitor(pid)
+    assert_receive {:DOWN, ^ref, :process, ^pid, reason} when reason in [:normal, :noproc], 1_000
+
+    # Registry unregisters asynchronously on :DOWN
+    Enum.reduce_while(1..20, nil, fn _, _ ->
+      case AuctionRegistry.lookup(missing_id) do
+        :error ->
+          {:halt, :ok}
+
+        {:ok, _} ->
+          Process.sleep(10)
+          {:cont, nil}
+      end
+    end)
+
+    assert :error = AuctionRegistry.lookup(missing_id)
+  end
 end

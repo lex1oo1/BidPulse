@@ -25,7 +25,7 @@ defmodule RealtimeElixir.CoreClient.GRPCClient do
     }
 
     with_channel(fn channel ->
-      case Stub.get_auction_state(channel, req, timeout: @default_timeout_ms) do
+      case Stub.get_auction_state(channel, req, rpc_opts()) do
         {:ok, resp} -> {:ok, snapshot_to_map(resp.auction)}
         {:error, reason} -> {:error, map_grpc_error(reason)}
       end
@@ -41,7 +41,7 @@ defmodule RealtimeElixir.CoreClient.GRPCClient do
     }
 
     with_channel(fn channel ->
-      case Stub.list_active_auctions(channel, req, timeout: @default_timeout_ms) do
+      case Stub.list_active_auctions(channel, req, rpc_opts()) do
         {:ok, resp} -> {:ok, Enum.map(resp.auctions, &snapshot_to_map/1)}
         {:error, reason} -> {:error, map_grpc_error(reason)}
       end
@@ -59,7 +59,7 @@ defmodule RealtimeElixir.CoreClient.GRPCClient do
     }
 
     with_channel(fn channel ->
-      case Stub.place_bid(channel, req, timeout: @default_timeout_ms) do
+      case Stub.place_bid(channel, req, rpc_opts()) do
         {:ok, resp} ->
           {:ok,
            %{
@@ -96,7 +96,7 @@ defmodule RealtimeElixir.CoreClient.GRPCClient do
     }
 
     with_channel(fn channel ->
-      case Stub.settle_auction(channel, req, timeout: @default_timeout_ms) do
+      case Stub.settle_auction(channel, req, rpc_opts()) do
         {:ok, resp} ->
           {:ok,
            %{
@@ -126,7 +126,7 @@ defmodule RealtimeElixir.CoreClient.GRPCClient do
     }
 
     with_channel(fn channel ->
-      case Stub.notify_ending_soon(channel, req, timeout: @default_timeout_ms) do
+      case Stub.notify_ending_soon(channel, req, rpc_opts()) do
         {:ok, resp} ->
           {:ok,
            %{
@@ -149,7 +149,7 @@ defmodule RealtimeElixir.CoreClient.GRPCClient do
     }
 
     with_channel(fn channel ->
-      case Stub.verify_session(channel, req, timeout: @default_timeout_ms) do
+      case Stub.verify_session(channel, req, rpc_opts()) do
         {:ok, resp} ->
           {:ok,
            %{
@@ -188,6 +188,18 @@ defmodule RealtimeElixir.CoreClient.GRPCClient do
 
       {:error, _} = err ->
         err
+    end
+  end
+
+  defp rpc_opts do
+    base = [timeout: @default_timeout_ms]
+
+    case Application.get_env(:realtime_elixir, :core_grpc_auth_token) do
+      token when is_binary(token) and token != "" ->
+        Keyword.put(base, :metadata, %{"authorization" => "Bearer #{token}"})
+
+      _ ->
+        base
     end
   end
 
