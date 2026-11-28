@@ -48,4 +48,18 @@ func TestLoggerFormatsRedactionAndContext(t *testing.T) {
 	if !strings.Contains(out, "level=DEBUG") || !strings.Contains(out, "password=[REDACTED]") {
 		t.Fatalf("unexpected text log output: %s", out)
 	}
+
+	var ticketBuf bytes.Buffer
+	ticketLogger := observability.NewLoggerWithOptions(&ticketBuf, observability.LoggerOptions{
+		Level:  slog.LevelWarn,
+		Format: "json",
+	})
+	ticketLogger.WarnContext(ctx, "dial failed",
+		slog.String("error", `Get "ws://127.0.0.1:4000/socket/websocket?vsn=2.0.0&ws_ticket=secret-ticket-123": EOF`),
+		slog.String("header", "bidpulse.v1, bidpulse-ticket.secret-ticket-456"),
+	)
+	ticketOut := ticketBuf.String()
+	if strings.Contains(ticketOut, "secret-ticket-123") || strings.Contains(ticketOut, "secret-ticket-456") {
+		t.Fatalf("expected ws_ticket values scrubbed from log output: %s", ticketOut)
+	}
 }
