@@ -27,7 +27,7 @@ services:
     entrypoint:
       - "/bin/sh"
       - "-ec"
-      - "umask 077 && printf 'appendonly yes\\nrequirepass %s\\n' \"$REDIS_PASSWORD\" > /tmp/redis.conf && exec redis-server /tmp/redis.conf"
+      - "umask 077 && printf 'appendonly yes\\nrequirepass %s\\n' \"$$REDIS_PASSWORD\" > /tmp/redis.conf && exec redis-server /tmp/redis.conf"
     ports:
       - "127.0.0.1:6379:6379"
     volumes:
