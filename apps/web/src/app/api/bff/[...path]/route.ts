@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCoreApiBaseUrl, isMethodAllowed, validateBffSegments } from "@/lib/bff";
+import {
+  getCoreApiBaseUrl,
+  isMethodAllowed,
+  validateBffSegments,
+  validateSameOriginMutation,
+} from "@/lib/bff";
 
 const FORWARDED_REQ_HEADERS = [
   "cookie",
@@ -41,6 +46,23 @@ async function proxyRequest(
 
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
   const body = hasBody ? await request.arrayBuffer() : undefined;
+  const hasNonEmptyBody = Boolean(body && body.byteLength > 0);
+
+  const originGuard = validateSameOriginMutation({
+    method: request.method,
+    headers: request.headers,
+    expectedOrigin: request.nextUrl.origin,
+    hasBody: hasNonEmptyBody,
+  });
+  if (!originGuard.ok) {
+    return NextResponse.json(
+      {
+        code: originGuard.status === 415 ? "UNSUPPORTED_MEDIA_TYPE" : "FORBIDDEN",
+        message: originGuard.message,
+      },
+      { status: originGuard.status, headers: { "Cache-Control": "no-store" } }
+    );
+  }
 
   let upstream: Response;
   try {
