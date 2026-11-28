@@ -303,3 +303,62 @@ func TestHTTPNotificationOwnershipAndRateLimit(t *testing.T) {
 		t.Fatal("expected rate limiter to trigger 429")
 	}
 }
+
+func TestHTTPAuthEndpointRateLimit(t *testing.T) {
+	store := memory.NewStore()
+	metrics := observability.NewMetrics()
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	auth := service.NewAuthService(store, security.NewMemoryWSTicketStore(), []byte("0123456789abcdef0123456789abcdef"), time.Hour, 30*time.Second)
+
+	srv := httptransport.NewHTTPServer(httptransport.ServerDeps{
+		Auth:                      auth,
+		Auctions:                  service.NewAuctionService(store, store, metrics),
+		Wallets:                   service.NewWalletService(store),
+		Notifications:             service.NewNotificationService(store, []byte("abcdef0123456789abcdef0123456789")),
+		Audits:                    service.NewAuditService(store),
+		DBPinger:                  store,
+		AllowedOrigins:            []string{"http://127.0.0.1:3000"},
+		RateLimitRPS:              100,
+		RateLimitBurst:            200,
+		AuthRateLimitRPS:          0.01,
+		AuthRateLimitBurst:        3,
+		AuthAccountRateLimitRPS:   0.01,
+		AuthAccountRateLimitBurst: 2,
+		Logger:                    logger,
+		Metrics:                   metrics,
+	})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// Account-level limiter blocks on 3rd attempt even before IP burst=3 is exceeded?
+	// First 2 requests pass account limiter (returning 401), 3rd returns 429.
+	for i := 0; i < 2; i++ {
+		resp, err := http.Post(ts.URL+"/api/v1/auth/login", "application/json", strings.NewReader(`{"email":"victim@test.dev","password":"wrong-password-1234"}`))
+		if err != nil {
+			t.Fatalf("login request %d: %v", i, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expected 401 on attempt %d, got %d", i+1, resp.StatusCode)
+		}
+	}
+
+	resp3, err := http.Post(ts.URL+"/api/v1/auth/login", "application/json", strings.NewReader(`{"email":"victim@test.dev","password":"wrong-password-1234"}`))
+	if err != nil {
+		t.Fatalf("login request 3: %v", err)
+	}
+	_ = resp3.Body.Close()
+	if resp3.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 from auth account limiter on attempt 3, got %d", resp3.StatusCode)
+	}
+
+	// Different email still hits IP burst=3 on 4th total request
+	resp4, err := http.Post(ts.URL+"/api/v1/auth/login", "application/json", strings.NewReader(`{"email":"other@test.dev","password":"wrong-password-1234"}`))
+	if err != nil {
+		t.Fatalf("login request 4: %v", err)
+	}
+	_ = resp4.Body.Close()
+	if resp4.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 from auth IP limiter on attempt 4, got %d", resp4.StatusCode)
+	}
+}

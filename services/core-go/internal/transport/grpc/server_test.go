@@ -16,7 +16,10 @@ import (
 	"github.com/bidpulse/bidpulse/services/core-go/internal/service"
 	grpctransport "github.com/bidpulse/bidpulse/services/core-go/internal/transport/grpc"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 )
 
@@ -109,5 +112,57 @@ func TestAuctionServiceGRPC(t *testing.T) {
 	})
 	if err != nil || settleResp.Status != bidpulsev1.AuctionStatus_AUCTION_STATUS_SETTLED || settleResp.FinalPriceCents != 1_500 {
 		t.Fatalf("SettleAuction failed: %+v err=%v", settleResp, err)
+	}
+}
+
+func TestAuctionServiceGRPCAuthEnforcement(t *testing.T) {
+	ctx := context.Background()
+	store := memory.NewStore()
+	metrics := observability.NewMetrics()
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	auth := service.NewAuthService(store, security.NewMemoryWSTicketStore(), []byte("0123456789abcdef0123456789abcdef"), time.Hour, 30*time.Second)
+	auctions := service.NewAuctionService(store, store, metrics)
+
+	lis := bufconn.Listen(1024 * 1024)
+	const expectedToken = "super-secret-grpc-token-0123456789abcdef"
+	gs := grpctransport.NewGRPCServerWithOptions(
+		grpctransport.NewServer(auctions, auth, logger, metrics),
+		grpctransport.ServerOptions{AuthToken: expectedToken},
+	)
+	go func() {
+		_ = gs.Serve(lis)
+	}()
+	t.Cleanup(gs.Stop)
+
+	conn, err := grpc.NewClient(
+		"passthrough://bufnet",
+		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		t.Fatalf("grpc dial: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	client := bidpulsev1.NewAuctionServiceClient(conn)
+
+	// Missing authorization metadata -> Unauthenticated
+	_, err = client.ListActiveAuctions(ctx, &bidpulsev1.ListActiveAuctionsRequest{PageSize: 10})
+	if status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("expected Unauthenticated without token, got %v", err)
+	}
+
+	// Wrong authorization token -> Unauthenticated
+	badCtx := metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer wrong-token"))
+	_, err = client.ListActiveAuctions(badCtx, &bidpulsev1.ListActiveAuctionsRequest{PageSize: 10})
+	if status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("expected Unauthenticated with wrong token, got %v", err)
+	}
+
+	// Valid Bearer token -> succeeds
+	okCtx := metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+expectedToken))
+	resp, err := client.ListActiveAuctions(okCtx, &bidpulsev1.ListActiveAuctionsRequest{PageSize: 10})
+	if err != nil || resp == nil {
+		t.Fatalf("expected authorized ListActiveAuctions to succeed, got resp=%v err=%v", resp, err)
 	}
 }

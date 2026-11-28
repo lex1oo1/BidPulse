@@ -77,10 +77,10 @@ export class PhoenixSocketClient {
     this.connectPromise = (async () => {
       const { ticket } = await apiClient.issueWsTicket();
       const separator = this.getWsBaseUrl().includes("?") ? "&" : "?";
-      const url = `${this.getWsBaseUrl()}${separator}vsn=2.0.0&ws_ticket=${encodeURIComponent(ticket)}`;
+      const url = `${this.getWsBaseUrl()}${separator}vsn=2.0.0`;
 
       await new Promise<void>((resolve, reject) => {
-        const socket = new WebSocket(url);
+        const socket = new WebSocket(url, ["bidpulse.v1", `bidpulse-ticket.${ticket}`]);
         this.ws = socket;
 
         socket.onopen = () => {

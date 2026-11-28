@@ -2,7 +2,7 @@ defmodule RealtimeElixirWeb.AuctionChannel do
   use Phoenix.Channel
   require Logger
 
-  alias RealtimeElixir.Auctions.{AuctionServer, AuctionSupervisor}
+  alias RealtimeElixir.Auctions.{AuctionRegistry, AuctionServer, AuctionSupervisor}
   alias RealtimeElixir.CoreClient
   alias RealtimeElixir.RateLimiter
   alias RealtimeElixirWeb.Presence
@@ -11,11 +11,23 @@ defmodule RealtimeElixirWeb.AuctionChannel do
   @idempotency_regex ~r/^[A-Za-z0-9_.:-]{16,128}$/
   @bid_rate_limit 10
   @bid_rate_window_ms 1_000
+  @join_rate_limit 20
+  @join_rate_window_ms 5_000
 
   @impl true
-  def join("auction:" <> auction_id, _payload, socket) do
-    if Regex.match?(@uuid_regex, auction_id) do
-      do_join(auction_id, socket)
+  def join("auction:" <> raw_auction_id, _payload, socket) do
+    if Regex.match?(@uuid_regex, raw_auction_id) do
+      auction_id = String.downcase(raw_auction_id)
+
+      if RateLimiter.allow?(
+           {:join, socket.assigns.user_id},
+           @join_rate_limit,
+           @join_rate_window_ms
+         ) do
+        do_join(auction_id, socket)
+      else
+        {:error, %{reason: "rate_limited"}}
+      end
     else
       {:error, %{reason: "invalid_auction_id"}}
     end
@@ -24,14 +36,28 @@ defmodule RealtimeElixirWeb.AuctionChannel do
   defp do_join(auction_id, socket) do
     Logger.metadata(auction_id: auction_id, user_id: socket.assigns.user_id)
 
-    with {:ok, _pid} <- AuctionSupervisor.ensure_started(auction_id),
-         {:ok, snapshot} <- AuctionServer.get_snapshot(auction_id) do
-      Logger.debug(fn -> "User joined auction channel" end)
-      send(self(), :after_join)
-      socket = assign(socket, :auction_id, auction_id)
-      {:ok, snapshot, socket}
-    else
-      _ -> {:error, %{reason: "auction_unavailable"}}
+    case fetch_or_start_snapshot(auction_id) do
+      {:ok, snapshot} ->
+        Logger.debug(fn -> "User joined auction channel" end)
+        send(self(), :after_join)
+        socket = assign(socket, :auction_id, auction_id)
+        {:ok, snapshot, socket}
+
+      _ ->
+        {:error, %{reason: "auction_unavailable"}}
+    end
+  end
+
+  defp fetch_or_start_snapshot(auction_id) do
+    case AuctionRegistry.lookup(auction_id) do
+      {:ok, _pid} ->
+        AuctionServer.get_snapshot(auction_id)
+
+      :error ->
+        with {:ok, snapshot} <- CoreClient.get_auction_state(auction_id),
+             {:ok, _pid} <- AuctionSupervisor.ensure_started(auction_id, snapshot) do
+          AuctionServer.get_snapshot(auction_id)
+        end
     end
   end
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMethodAllowed, validateBffSegments } from "@/lib/bff";
+import { isMethodAllowed, validateBffSegments, validateSameOriginMutation } from "@/lib/bff";
 import { buildSecurityHeaders } from "@/middleware";
 
 describe("BFF security allow-list and CSP headers", () => {
@@ -31,5 +31,62 @@ describe("BFF security allow-list and CSP headers", () => {
     expect(headers["Content-Security-Policy"]).not.toContain("unsafe-eval");
     expect(headers["X-Frame-Options"]).toBe("DENY");
     expect(headers["X-Content-Type-Options"]).toBe("nosniff");
+  });
+
+  it("blocks cross-site and non-JSON simple-request CSRF on BFF mutations", () => {
+    const crossOriginHeaders = new Headers({
+      origin: "https://evil.example",
+      "content-type": "application/json",
+      "sec-fetch-site": "cross-site",
+    });
+    expect(
+      validateSameOriginMutation({
+        method: "POST",
+        headers: crossOriginHeaders,
+        expectedOrigin: "http://127.0.0.1:3000",
+        hasBody: true,
+      })
+    ).toMatchObject({ ok: false, status: 403 });
+
+    const textPlainLoginCsrf = new Headers({
+      origin: "http://127.0.0.1:3000",
+      "content-type": "text/plain",
+      "sec-fetch-site": "same-origin",
+    });
+    expect(
+      validateSameOriginMutation({
+        method: "POST",
+        headers: textPlainLoginCsrf,
+        expectedOrigin: "http://127.0.0.1:3000",
+        hasBody: true,
+      })
+    ).toMatchObject({ ok: false, status: 415 });
+
+    const validJsonPost = new Headers({
+      origin: "http://127.0.0.1:3000",
+      "content-type": "application/json",
+      "sec-fetch-site": "same-origin",
+    });
+    expect(
+      validateSameOriginMutation({
+        method: "POST",
+        headers: validJsonPost,
+        expectedOrigin: "http://127.0.0.1:3000",
+        hasBody: true,
+      })
+    ).toEqual({ ok: true });
+
+    const bodylessPost = new Headers({
+      origin: "http://127.0.0.1:3000",
+      "sec-fetch-site": "same-origin",
+    });
+    expect(
+      validateSameOriginMutation({
+        method: "POST",
+        headers: bodylessPost,
+        expectedOrigin: "http://127.0.0.1:3000",
+        hasBody: false,
+      })
+    ).toEqual({ ok: true });
   });
 });

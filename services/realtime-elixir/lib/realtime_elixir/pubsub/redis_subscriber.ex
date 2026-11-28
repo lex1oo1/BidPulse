@@ -72,9 +72,12 @@ defmodule RealtimeElixir.PubSub.RedisSubscriber do
     port = Application.get_env(:realtime_elixir, :redis_port, 6379)
     password = Application.get_env(:realtime_elixir, :redis_password)
 
+    ssl_enabled = Application.get_env(:realtime_elixir, :redis_ssl, false)
+
     conn_opts =
       [host: host, port: port, sync_connect: false]
       |> maybe_put_password(password)
+      |> maybe_put_ssl(ssl_enabled)
 
     case Redix.PubSub.start_link(conn_opts) do
       {:ok, pubsub} ->
@@ -142,4 +145,14 @@ defmodule RealtimeElixir.PubSub.RedisSubscriber do
   defp maybe_put_password(opts, nil), do: opts
   defp maybe_put_password(opts, ""), do: opts
   defp maybe_put_password(opts, pw), do: Keyword.put(opts, :password, pw)
+
+  defp maybe_put_ssl(opts, false), do: opts
+
+  defp maybe_put_ssl(opts, true) do
+    ca_file = Application.get_env(:realtime_elixir, :redis_ca_file) || CAStore.file_path()
+
+    opts
+    |> Keyword.put(:ssl, true)
+    |> Keyword.put(:socket_opts, verify: :verify_peer, cacertfile: String.to_charlist(ca_file))
+  end
 end

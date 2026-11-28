@@ -64,14 +64,23 @@ func (p *PhoenixClient) Connect(ctx context.Context) error {
 	}
 	q := u.Query()
 	q.Set("vsn", "2.0.0")
-	q.Set("ws_ticket", ticket)
 	u.RawQuery = q.Encode()
 
 	dialer := websocket.Dialer{
 		HandshakeTimeout: 8 * time.Second,
+		Subprotocols:     []string{"bidpulse.v1", "bidpulse-ticket." + ticket},
 	}
 	conn, _, err := dialer.DialContext(ctx, u.String(), nil)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			if parsedErrURL, parseErr := url.Parse(urlErr.URL); parseErr == nil {
+				parsedErrURL.RawQuery = ""
+				urlErr.URL = parsedErrURL.String()
+			} else {
+				urlErr.URL = "[REDACTED]"
+			}
+		}
 		return fmt.Errorf("dial websocket: %w", err)
 	}
 

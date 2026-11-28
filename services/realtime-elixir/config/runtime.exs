@@ -37,15 +37,50 @@ if config_env() == :prod do
     check_origin: if(allowed_origins == [], do: false, else: allowed_origins),
     secret_key_base: secret_key_base
 
+  grpc_auth_token =
+    System.get_env("GRPC_AUTH_TOKEN") ||
+      raise "GRPC_AUTH_TOKEN is required in production"
+
+  if byte_size(grpc_auth_token) < 32 do
+    raise "GRPC_AUTH_TOKEN must be at least 32 bytes in production"
+  end
+
+  redis_password =
+    System.get_env("REDIS_PASSWORD") ||
+      raise "REDIS_PASSWORD is required in production"
+
+  if String.trim(redis_password) == "" do
+    raise "REDIS_PASSWORD must be non-empty in production"
+  end
+
+  core_grpc_tls =
+    case String.downcase(System.get_env("CORE_GRPC_TLS") || "true") do
+      "false" -> false
+      _ -> true
+    end
+
+  redis_ssl =
+    case String.downcase(System.get_env("REDIS_SSL") || "true") do
+      "false" -> false
+      _ -> true
+    end
+
   config :realtime_elixir,
     core_client: RealtimeElixir.CoreClient.GRPCClient,
     core_grpc_addr: System.get_env("CORE_GRPC_ADDR") || "127.0.0.1:9090",
+    core_grpc_auth_token: grpc_auth_token,
+    core_grpc_tls: core_grpc_tls,
+    core_grpc_ca_file: System.get_env("CORE_GRPC_CA_FILE"),
+    core_grpc_cert_file: System.get_env("CORE_GRPC_CERT_FILE"),
+    core_grpc_key_file: System.get_env("CORE_GRPC_KEY_FILE"),
     start_grpc_client: true,
     start_redis_subscriber: true,
     start_boot_loader: true,
     redis_host: System.get_env("REDIS_HOST") || "127.0.0.1",
     redis_port: String.to_integer(System.get_env("REDIS_PORT") || "6379"),
-    redis_password: System.get_env("REDIS_PASSWORD")
+    redis_password: redis_password,
+    redis_ssl: redis_ssl,
+    redis_ca_file: System.get_env("REDIS_CA_FILE")
 
   log_level =
     case String.downcase(System.get_env("LOG_LEVEL") || "info") do

@@ -5,7 +5,13 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"regexp"
 	"strings"
+)
+
+var (
+	wsTicketQueryPattern      = regexp.MustCompile(`ws_ticket=[^&\s"']+`)
+	wsTicketSubprotocolFormat = regexp.MustCompile(`bidpulse-ticket\.[A-Za-z0-9._-]+`)
 )
 
 type ctxKey string
@@ -88,6 +94,14 @@ func NewLoggerWithOptions(out io.Writer, opts LoggerOptions) *slog.Logger {
 func redactSensitiveAttr(_ []string, a slog.Attr) slog.Attr {
 	if _, redacted := sensitiveAttrKeys[strings.ToLower(strings.TrimSpace(a.Key))]; redacted {
 		return slog.String(a.Key, "[REDACTED]")
+	}
+	if a.Value.Kind() == slog.KindString {
+		val := a.Value.String()
+		scrubbed := wsTicketQueryPattern.ReplaceAllString(val, "ws_ticket=[REDACTED]")
+		scrubbed = wsTicketSubprotocolFormat.ReplaceAllString(scrubbed, "bidpulse-ticket.[REDACTED]")
+		if scrubbed != val {
+			return slog.String(a.Key, scrubbed)
+		}
 	}
 	return a
 }

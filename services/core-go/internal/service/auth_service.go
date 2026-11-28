@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net"
 	"net/mail"
@@ -77,8 +78,13 @@ func (s *AuthService) Register(ctx context.Context, email, displayName, password
 		return AuthSessionResult{}, fmt.Errorf("%w: invalid role", domain.ErrInvalidInput)
 	}
 
-	pwHash, err := security.HashPassword(password)
+	hashCtx, cancelHash := context.WithTimeout(ctx, 2*time.Second)
+	pwHash, err := security.HashPasswordContext(hashCtx, password)
+	cancelHash()
 	if err != nil {
+		if errors.Is(err, security.ErrPasswordHasherBusy) {
+			return AuthSessionResult{}, domain.ErrRateLimited
+		}
 		return AuthSessionResult{}, fmt.Errorf("hash password: %w", err)
 	}
 
@@ -106,7 +112,9 @@ func (s *AuthService) Login(ctx context.Context, email, password string, ip net.
 	user, err := s.users.GetByEmail(ctx, cleanEmail)
 	if err != nil {
 		if dummyPasswordHash != "" {
-			_, _ = security.VerifyPassword(password, dummyPasswordHash)
+			verifyCtx, cancelVerify := context.WithTimeout(ctx, 2*time.Second)
+			_, _ = security.VerifyPasswordContext(verifyCtx, password, dummyPasswordHash)
+			cancelVerify()
 		}
 		return AuthSessionResult{}, domain.ErrUnauthorized
 	}
@@ -114,8 +122,16 @@ func (s *AuthService) Login(ctx context.Context, email, password string, ip net.
 		return AuthSessionResult{}, domain.ErrUnauthorized
 	}
 
-	ok, err := security.VerifyPassword(password, user.PasswordHash)
-	if err != nil || !ok {
+	verifyCtx, cancelVerify := context.WithTimeout(ctx, 2*time.Second)
+	ok, err := security.VerifyPasswordContext(verifyCtx, password, user.PasswordHash)
+	cancelVerify()
+	if err != nil {
+		if errors.Is(err, security.ErrPasswordHasherBusy) {
+			return AuthSessionResult{}, domain.ErrRateLimited
+		}
+		return AuthSessionResult{}, domain.ErrUnauthorized
+	}
+	if !ok {
 		return AuthSessionResult{}, domain.ErrUnauthorized
 	}
 

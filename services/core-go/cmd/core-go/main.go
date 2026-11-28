@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -113,10 +115,28 @@ func main() {
 		redisPing   repository.Pinger
 	)
 	if cfg.RedisAddr != "" {
-		redisClient = redis.NewClient(&redis.Options{
+		redisOpts := &redis.Options{
 			Addr:     cfg.RedisAddr,
 			Password: cfg.RedisPassword,
-		})
+		}
+		if cfg.RedisTLSEnabled {
+			tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+			if cfg.RedisTLSCAFile != "" {
+				caPEM, readErr := os.ReadFile(cfg.RedisTLSCAFile)
+				if readErr != nil {
+					logger.ErrorContext(ctx, "failed to read REDIS_TLS_CA_FILE", slog.String("error", readErr.Error()))
+					os.Exit(1)
+				}
+				pool := x509.NewCertPool()
+				if !pool.AppendCertsFromPEM(caPEM) {
+					logger.ErrorContext(ctx, "failed to parse REDIS_TLS_CA_FILE")
+					os.Exit(1)
+				}
+				tlsCfg.RootCAs = pool
+			}
+			redisOpts.TLSConfig = tlsCfg
+		}
+		redisClient = redis.NewClient(redisOpts)
 		if err := redisClient.Ping(ctx).Err(); err != nil {
 			logger.ErrorContext(ctx, "failed to connect to Redis", slog.String("error", err.Error()))
 			os.Exit(1)
@@ -134,6 +154,7 @@ func main() {
 	auctionSvc := service.NewAuctionService(auctionRepo, biddingEng, metrics)
 	walletSvc := service.NewWalletService(walletRepo)
 	notifSvc := service.NewNotificationService(notifRepo, cfg.WebhookEncryptionKey)
+	notifSvc.SetAllowLocalWebhooks(cfg.AppEnv != "production")
 	auditSvc := service.NewAuditService(auditRepo)
 
 	emailSender := &service.SMTPEmailSender{
@@ -151,8 +172,20 @@ func main() {
 		metrics,
 	)
 
+	var grpcTLS *tls.Config
+	if cfg.GRPCTLSCertFile != "" || cfg.GRPCTLSKeyFile != "" || cfg.GRPCTLSCAFile != "" {
+		grpcTLS, err = grpctransport.LoadServerTLSConfig(cfg.GRPCTLSCertFile, cfg.GRPCTLSKeyFile, cfg.GRPCTLSCAFile)
+		if err != nil {
+			logger.ErrorContext(ctx, "failed to configure gRPC mTLS", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+	}
+
 	grpcHandler := grpctransport.NewServer(auctionSvc, authSvc, logger, metrics)
-	grpcServer := grpctransport.NewGRPCServer(grpcHandler)
+	grpcServer := grpctransport.NewGRPCServerWithOptions(grpcHandler, grpctransport.ServerOptions{
+		AuthToken: cfg.GRPCAuthToken,
+		TLSConfig: grpcTLS,
+	})
 	grpcListener, err := net.Listen("tcp", cfg.GRPCAddr)
 	if err != nil {
 		logger.ErrorContext(ctx, "failed to bind gRPC listener", slog.String("addr", cfg.GRPCAddr), slog.String("error", err.Error()))

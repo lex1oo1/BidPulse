@@ -1,12 +1,15 @@
 package security
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -19,7 +22,44 @@ const (
 	argonSaltLen        = 16
 )
 
+var (
+	// ErrPasswordHasherBusy indicates that concurrent Argon2id capacity is saturated.
+	ErrPasswordHasherBusy = errors.New("password hasher busy")
+	argonSem              = make(chan struct{}, defaultArgonMaxConcurrency())
+)
+
+func defaultArgonMaxConcurrency() int {
+	n := runtime.GOMAXPROCS(0)
+	if n < 2 {
+		return 2
+	}
+	if n > 8 {
+		return 8
+	}
+	return n
+}
+
+func acquireArgonSlot(ctx context.Context) error {
+	select {
+	case argonSem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("%w: %w", ErrPasswordHasherBusy, ctx.Err())
+	}
+}
+
 func HashPassword(password string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return HashPasswordContext(ctx, password)
+}
+
+func HashPasswordContext(ctx context.Context, password string) (string, error) {
+	if err := acquireArgonSlot(ctx); err != nil {
+		return "", err
+	}
+	defer func() { <-argonSem }()
+
 	salt := make([]byte, argonSaltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("generate salt: %w", err)
@@ -34,6 +74,12 @@ func HashPassword(password string) (string, error) {
 }
 
 func VerifyPassword(password, encodedHash string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return VerifyPasswordContext(ctx, password, encodedHash)
+}
+
+func VerifyPasswordContext(ctx context.Context, password, encodedHash string) (bool, error) {
 	parts := strings.Split(encodedHash, "$")
 	if len(parts) != 6 || parts[1] != "argon2id" {
 		return false, errors.New("invalid argon2id hash format")
@@ -63,6 +109,12 @@ func VerifyPassword(password, encodedHash string) (bool, error) {
 	if keyLen == 0 {
 		return false, errors.New("empty hash")
 	}
+
+	if err := acquireArgonSlot(ctx); err != nil {
+		return false, err
+	}
+	defer func() { <-argonSem }()
+
 	computed := argon2.IDKey([]byte(password), salt, timeCost, memory, threads, keyLen)
 	return subtle.ConstantTimeCompare(computed, expectedHash) == 1, nil
 }

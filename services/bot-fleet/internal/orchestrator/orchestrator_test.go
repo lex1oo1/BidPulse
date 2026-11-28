@@ -23,7 +23,10 @@ import (
 func TestOrchestratorRealWebSocketBotsAndCleanStop(t *testing.T) {
 	var wsConns atomic.Int32
 	var wsBids atomic.Int32
-	upgrader := websocket.Upgrader{CheckOrigin: func(_ *http.Request) bool { return true }}
+	upgrader := websocket.Upgrader{
+		CheckOrigin:  func(_ *http.Request) bool { return true },
+		Subprotocols: []string{"bidpulse.v1"},
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/auth/login", func(w http.ResponseWriter, _ *http.Request) {
@@ -77,6 +80,12 @@ func TestOrchestratorRealWebSocketBotsAndCleanStop(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"available_cents": 500000})
 	})
 	mux.HandleFunc("/socket/websocket", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("ws_ticket") != "" {
+			t.Errorf("ws_ticket must not be passed in URL query string")
+		}
+		if !strings.Contains(r.Header.Get("Sec-WebSocket-Protocol"), "bidpulse-ticket.") {
+			t.Errorf("expected Sec-WebSocket-Protocol to carry bidpulse-ticket, got %q", r.Header.Get("Sec-WebSocket-Protocol"))
+		}
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
