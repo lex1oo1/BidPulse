@@ -24,10 +24,12 @@ RUN apk add --no-cache libstdc++ openssl ncurses-libs && \
 
 WORKDIR /app
 COPY --from=builder /workspace/services/realtime-elixir/_build/prod/rel/realtime_elixir ./
+RUN chgrp bidpulse /app/releases/COOKIE && chmod 0440 /app/releases/COOKIE
 
 USER bidpulse:bidpulse
 ENV HOME=/tmp \
     RELEASE_TMP=/tmp \
+    RELEASE_DISTRIBUTION=none \
     MIX_ENV=prod \
     PHX_SERVER=true
 

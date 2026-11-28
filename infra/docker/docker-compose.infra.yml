@@ -36,6 +36,7 @@ services:
   redis:
     image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: bidpulse-redis
+    user: "redis:redis"
     restart: unless-stopped
     security_opt:
       - "no-new-privileges:true"
@@ -45,14 +46,14 @@ services:
     pids_limit: 256
     mem_limit: 256m
     tmpfs:
-      - /tmp
+      - /tmp:mode=1777
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in infra/.env}
       REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in infra/.env}
     entrypoint:
       - "/bin/sh"
       - "-ec"
-      - "umask 077 && printf 'appendonly yes\\nrequirepass %s\\n' \"$$REDIS_PASSWORD\" > /tmp/redis.conf && exec redis-server /tmp/redis.conf"
+      - "umask 077 && printf 'dir /data\\nappendonly yes\\nrequirepass %s\\n' \"$$REDIS_PASSWORD\" > /tmp/redis.conf && exec redis-server /tmp/redis.conf"
     ports:
       - "127.0.0.1:6379:6379"
     volumes:

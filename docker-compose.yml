@@ -70,6 +70,7 @@ services:
   redis:
     image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: bidpulse-redis
+    user: "redis:redis"
     restart: unless-stopped
     security_opt:
       - "no-new-privileges:true"
@@ -79,14 +80,14 @@ services:
     pids_limit: 256
     mem_limit: 256m
     tmpfs:
-      - /tmp
+      - /tmp:mode=1777
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
       REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
     entrypoint:
       - "/bin/sh"
       - "-ec"
-      - "umask 077 && printf 'appendonly yes\\nrequirepass %s\\n' \"$$REDIS_PASSWORD\" > /tmp/redis.conf && exec redis-server /tmp/redis.conf"
+      - "umask 077 && printf 'dir /data\\nappendonly yes\\nrequirepass %s\\n' \"$$REDIS_PASSWORD\" > /tmp/redis.conf && exec redis-server /tmp/redis.conf"
     expose:
       - "6379"
     volumes:
@@ -200,7 +201,7 @@ services:
     pids_limit: 512
     mem_limit: 512m
     tmpfs:
-      - /tmp
+      - /tmp:mode=1777
     environment:
       HTTP_HOST: 0.0.0.0
       HTTP_PORT: "4000"
@@ -288,8 +289,8 @@ services:
     pids_limit: 256
     mem_limit: 512m
     tmpfs:
-      - /tmp
-      - /app/.next/cache
+      - /tmp:mode=1777
+      - /app/.next/cache:uid=1001,gid=1001,mode=0755
     environment:
       CORE_API_URL: http://core-go:8080
       NEXT_PUBLIC_REALTIME_WS_URL: ws://127.0.0.1:4000/socket/websocket
