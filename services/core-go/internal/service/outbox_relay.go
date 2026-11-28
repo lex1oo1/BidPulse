@@ -10,10 +10,8 @@ import (
 	"io"
 	"log/slog"
 	"math/big"
-	"net"
 	"net/http"
 	"net/smtp"
-	"net/url"
 	"strings"
 	"time"
 
@@ -84,16 +82,11 @@ func NewOutboxRelay(
 	metrics *observability.Metrics,
 ) *OutboxRelay {
 	return &OutboxRelay{
-		repo:        repo,
-		pool:        pool,
-		publisher:   publisher,
-		emailSender: emailSender,
-		httpClient: &http.Client{
-			Timeout: 5 * time.Second,
-			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		repo:          repo,
+		pool:          pool,
+		publisher:     publisher,
+		emailSender:   emailSender,
+		httpClient:    NewSafeWebhookHTTPClient(allowLocalWebhooks),
 		encryptionKey: encryptionKey,
 		allowLocal:    allowLocalWebhooks,
 		logger:        logger,
@@ -260,14 +253,8 @@ func (r *OutboxRelay) processExternalDeliveries(ctx context.Context) error {
 }
 
 func (r *OutboxRelay) sendWebhook(ctx context.Context, d domain.NotificationDelivery) error {
-	parsed, err := url.Parse(d.Destination)
-	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
-		return errors.New("invalid webhook destination URL")
-	}
-	if !r.allowLocal {
-		if err := validatePublicWebhookHost(ctx, parsed.Hostname()); err != nil {
-			return err
-		}
+	if _, err := ValidateWebhookURL(d.Destination, r.allowLocal); err != nil {
+		return err
 	}
 
 	body, err := json.Marshal(map[string]any{
@@ -305,19 +292,6 @@ func (r *OutboxRelay) sendWebhook(ctx context.Context, d domain.NotificationDeli
 	}()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("webhook returned status %d", resp.StatusCode)
-	}
-	return nil
-}
-
-func validatePublicWebhookHost(ctx context.Context, host string) error {
-	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
-	if err != nil {
-		return fmt.Errorf("resolve webhook host: %w", err)
-	}
-	for _, ip := range ips {
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
-			return errors.New("webhook host resolves to disallowed private/loopback IP")
-		}
 	}
 	return nil
 }

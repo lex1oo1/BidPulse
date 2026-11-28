@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bidpulse/bidpulse/services/core-go/internal/repository/postgres"
 )
 
 type Config struct {
@@ -22,6 +24,12 @@ type Config struct {
 	DatabaseURL                string
 	RedisAddr                  string
 	RedisPassword              string
+	RedisTLSEnabled            bool
+	RedisTLSCAFile             string
+	GRPCAuthToken              string
+	GRPCTLSCertFile            string
+	GRPCTLSKeyFile             string
+	GRPCTLSCAFile              string
 	SMTPHost                   string
 	SMTPPort                   int
 	SMTPFrom                   string
@@ -123,8 +131,42 @@ func Load(logger *slog.Logger) (Config, error) {
 	}
 
 	dbURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
-	if appEnv == "production" && dbURL == "" {
-		return Config{}, errors.New("DATABASE_URL is required in production")
+	redisAddr := strings.TrimSpace(os.Getenv("REDIS_ADDR"))
+	redisPassword := os.Getenv("REDIS_PASSWORD")
+	redisTLSEnabled := appEnv == "production"
+	if rawRedisTLS := strings.TrimSpace(os.Getenv("REDIS_TLS_ENABLED")); rawRedisTLS != "" {
+		parsed, parseErr := strconv.ParseBool(rawRedisTLS)
+		if parseErr != nil {
+			return Config{}, fmt.Errorf("invalid REDIS_TLS_ENABLED %q: %w", rawRedisTLS, parseErr)
+		}
+		redisTLSEnabled = parsed
+	}
+	redisTLSCAFile := strings.TrimSpace(os.Getenv("REDIS_TLS_CA_FILE"))
+
+	grpcAuthToken := strings.TrimSpace(os.Getenv("GRPC_AUTH_TOKEN"))
+	grpcTLSCertFile := strings.TrimSpace(os.Getenv("GRPC_TLS_CERT_FILE"))
+	grpcTLSKeyFile := strings.TrimSpace(os.Getenv("GRPC_TLS_KEY_FILE"))
+	grpcTLSCAFile := strings.TrimSpace(os.Getenv("GRPC_TLS_CA_FILE"))
+
+	if appEnv == "production" {
+		if dbURL == "" {
+			return Config{}, errors.New("DATABASE_URL is required in production")
+		}
+		if tlsErr := postgres.ValidateProductionTLS(dbURL); tlsErr != nil {
+			return Config{}, tlsErr
+		}
+		if redisAddr == "" || strings.TrimSpace(redisPassword) == "" {
+			return Config{}, errors.New("REDIS_ADDR and REDIS_PASSWORD are required in production")
+		}
+		if !redisTLSEnabled {
+			return Config{}, errors.New("REDIS_TLS_ENABLED must be true in production")
+		}
+		if len(grpcAuthToken) < 32 {
+			return Config{}, errors.New("GRPC_AUTH_TOKEN must be at least 32 characters in production")
+		}
+		if grpcTLSCertFile == "" || grpcTLSKeyFile == "" || grpcTLSCAFile == "" {
+			return Config{}, errors.New("GRPC_TLS_CERT_FILE, GRPC_TLS_KEY_FILE, and GRPC_TLS_CA_FILE are required in production")
+		}
 	}
 
 	originsRaw := getEnvOrDefault("ALLOWED_ORIGINS", "http://127.0.0.1:3000,http://localhost:3000")
@@ -144,8 +186,14 @@ func Load(logger *slog.Logger) (Config, error) {
 		GRPCAddr:                   getEnvOrDefault("GRPC_ADDR", "127.0.0.1:9090"),
 		MetricsAddr:                getEnvOrDefault("METRICS_ADDR", "127.0.0.1:9100"),
 		DatabaseURL:                dbURL,
-		RedisAddr:                  strings.TrimSpace(os.Getenv("REDIS_ADDR")),
-		RedisPassword:              os.Getenv("REDIS_PASSWORD"),
+		RedisAddr:                  redisAddr,
+		RedisPassword:              redisPassword,
+		RedisTLSEnabled:            redisTLSEnabled,
+		RedisTLSCAFile:             redisTLSCAFile,
+		GRPCAuthToken:              grpcAuthToken,
+		GRPCTLSCertFile:            grpcTLSCertFile,
+		GRPCTLSKeyFile:             grpcTLSKeyFile,
+		GRPCTLSCAFile:              grpcTLSCAFile,
 		SMTPHost:                   getEnvOrDefault("SMTP_HOST", "127.0.0.1"),
 		SMTPPort:                   smtpPort,
 		SMTPFrom:                   getEnvOrDefault("SMTP_FROM", "noreply@bidpulse.local"),

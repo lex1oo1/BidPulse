@@ -3,6 +3,7 @@ package httptransport
 import (
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/bidpulse/bidpulse/services/core-go/internal/domain"
@@ -20,9 +21,17 @@ type loginRequest struct {
 }
 
 func (s *HTTPServer) handleRegister(w http.ResponseWriter, r *http.Request) {
+	if !s.authIPLimiter.Allow(clientIP(r)) {
+		writeError(w, r, http.StatusTooManyRequests, "RATE_LIMITED", "too many authentication attempts")
+		return
+	}
 	var req registerRequest
 	if err := decodeJSONStrict(w, r, &req); err != nil {
 		writeError(w, r, http.StatusBadRequest, "INVALID_JSON", "invalid request payload")
+		return
+	}
+	if emailKey := strings.ToLower(strings.TrimSpace(req.Email)); emailKey != "" && !s.authAccountLimiter.Allow(emailKey) {
+		writeError(w, r, http.StatusTooManyRequests, "RATE_LIMITED", "too many authentication attempts")
 		return
 	}
 
@@ -51,9 +60,17 @@ func (s *HTTPServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *HTTPServer) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.authIPLimiter.Allow(clientIP(r)) {
+		writeError(w, r, http.StatusTooManyRequests, "RATE_LIMITED", "too many authentication attempts")
+		return
+	}
 	var req loginRequest
 	if err := decodeJSONStrict(w, r, &req); err != nil {
 		writeError(w, r, http.StatusBadRequest, "INVALID_JSON", "invalid request payload")
+		return
+	}
+	if emailKey := strings.ToLower(strings.TrimSpace(req.Email)); emailKey != "" && !s.authAccountLimiter.Allow(emailKey) {
+		writeError(w, r, http.StatusTooManyRequests, "RATE_LIMITED", "too many authentication attempts")
 		return
 	}
 

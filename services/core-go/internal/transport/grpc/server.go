@@ -2,9 +2,15 @@ package grpctransport
 
 import (
 	"context"
+	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"fmt"
 	"log/slog"
+	"os"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	bidpulsev1 "github.com/bidpulse/bidpulse/contracts/gen/go/bidpulse/v1"
@@ -14,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -21,10 +28,17 @@ import (
 
 type Server struct {
 	bidpulsev1.UnimplementedAuctionServiceServer
-	auctions *service.AuctionService
-	auth     *service.AuthService
-	logger   *slog.Logger
-	metrics  *observability.Metrics
+	auctions  *service.AuctionService
+	auth      *service.AuthService
+	authToken string
+	logger    *slog.Logger
+	metrics   *observability.Metrics
+}
+
+// ServerOptions configures transport TLS and service-to-service auth for gRPC.
+type ServerOptions struct {
+	AuthToken string
+	TLSConfig *tls.Config
 }
 
 func NewServer(
@@ -42,14 +56,68 @@ func NewServer(
 }
 
 func NewGRPCServer(srv *Server) *grpc.Server {
-	gs := grpc.NewServer(
+	return NewGRPCServerWithOptions(srv, ServerOptions{})
+}
+
+func NewGRPCServerWithOptions(srv *Server, opts ServerOptions) *grpc.Server {
+	srv.authToken = strings.TrimSpace(opts.AuthToken)
+	serverOpts := []grpc.ServerOption{
 		grpc.ChainUnaryInterceptor(
 			srv.recoveryInterceptor,
 			srv.observabilityInterceptor,
+			srv.authInterceptor,
 		),
-	)
+	}
+	if opts.TLSConfig != nil {
+		serverOpts = append(serverOpts, grpc.Creds(credentials.NewTLS(opts.TLSConfig)))
+	}
+	gs := grpc.NewServer(serverOpts...)
 	bidpulsev1.RegisterAuctionServiceServer(gs, srv)
 	return gs
+}
+
+// LoadServerTLSConfig loads server cert/key and CA bundle for strict mTLS verification.
+func LoadServerTLSConfig(certFile, keyFile, caFile string) (*tls.Config, error) {
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, fmt.Errorf("load grpc server keypair: %w", err)
+	}
+	caPEM, err := os.ReadFile(caFile) // #nosec G304 -- operator-configured CA path
+	if err != nil {
+		return nil, fmt.Errorf("read grpc CA bundle: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return nil, errors.New("parse grpc CA bundle: no certificates found")
+	}
+	return &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{cert},
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		ClientCAs:    pool,
+	}, nil
+}
+
+func (s *Server) authInterceptor(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	if s.authToken != "" {
+		md, ok := metadata.FromIncomingContext(ctx)
+		if !ok {
+			return nil, status.Error(codes.Unauthenticated, "missing authentication metadata")
+		}
+		vals := md.Get("authorization")
+		if len(vals) == 0 {
+			return nil, status.Error(codes.Unauthenticated, "missing authorization token")
+		}
+		raw := strings.TrimSpace(vals[0])
+		if !strings.HasPrefix(raw, "Bearer ") {
+			return nil, status.Error(codes.Unauthenticated, "invalid authorization scheme")
+		}
+		token := strings.TrimSpace(strings.TrimPrefix(raw, "Bearer "))
+		if subtle.ConstantTimeCompare([]byte(token), []byte(s.authToken)) != 1 {
+			return nil, status.Error(codes.Unauthenticated, "invalid authorization token")
+		}
+	}
+	return handler(ctx, req)
 }
 
 func (s *Server) recoveryInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (resp any, err error) {

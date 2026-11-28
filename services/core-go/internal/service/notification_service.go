@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"strings"
 
 	"github.com/bidpulse/bidpulse/services/core-go/internal/domain"
@@ -13,8 +12,9 @@ import (
 )
 
 type NotificationService struct {
-	repo          repository.NotificationRepository
-	encryptionKey []byte
+	repo               repository.NotificationRepository
+	encryptionKey      []byte
+	allowLocalWebhooks bool
 }
 
 func NewNotificationService(repo repository.NotificationRepository, encryptionKey []byte) *NotificationService {
@@ -22,6 +22,11 @@ func NewNotificationService(repo repository.NotificationRepository, encryptionKe
 		repo:          repo,
 		encryptionKey: encryptionKey,
 	}
+}
+
+// SetAllowLocalWebhooks toggles private/loopback webhook destinations for local dev/test.
+func (s *NotificationService) SetAllowLocalWebhooks(allow bool) {
+	s.allowLocalWebhooks = allow
 }
 
 func (s *NotificationService) ListByUser(ctx context.Context, userID uuid.UUID, unreadOnly bool, limit int) ([]domain.Notification, int32, error) {
@@ -61,9 +66,8 @@ func (s *NotificationService) UpdatePreferences(
 ) (domain.NotificationPreferences, error) {
 	if webhookURL != nil && !clearWebhook {
 		trimmed := strings.TrimSpace(*webhookURL)
-		parsed, err := url.Parse(trimmed)
-		if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
-			return domain.NotificationPreferences{}, fmt.Errorf("%w: webhook_url must be a valid https:// URL", domain.ErrInvalidInput)
+		if _, err := ValidateWebhookURL(trimmed, s.allowLocalWebhooks); err != nil {
+			return domain.NotificationPreferences{}, fmt.Errorf("%w: %w", domain.ErrInvalidInput, err)
 		}
 		webhookURL = &trimmed
 	}

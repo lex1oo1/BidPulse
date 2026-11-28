@@ -24,27 +24,33 @@ type HTTPServer struct {
 	allowedOrigins      []string
 	initialBalanceCents int64
 	limiter             *RateLimiter
+	authIPLimiter       *RateLimiter
+	authAccountLimiter  *RateLimiter
 	logger              *slog.Logger
 	metrics             *observability.Metrics
 	handler             http.Handler
 }
 
 type ServerDeps struct {
-	Auth                *service.AuthService
-	Auctions            *service.AuctionService
-	Wallets             *service.WalletService
-	Notifications       *service.NotificationService
-	Audits              *service.AuditService
-	DBPinger            repository.Pinger
-	RedisPinger         repository.Pinger
-	BotFleetURL         string
-	BotFleetToken       string
-	AllowedOrigins      []string
-	InitialBalanceCents int64
-	RateLimitRPS        float64
-	RateLimitBurst      int
-	Logger              *slog.Logger
-	Metrics             *observability.Metrics
+	Auth                      *service.AuthService
+	Auctions                  *service.AuctionService
+	Wallets                   *service.WalletService
+	Notifications             *service.NotificationService
+	Audits                    *service.AuditService
+	DBPinger                  repository.Pinger
+	RedisPinger               repository.Pinger
+	BotFleetURL               string
+	BotFleetToken             string
+	AllowedOrigins            []string
+	InitialBalanceCents       int64
+	RateLimitRPS              float64
+	RateLimitBurst            int
+	AuthRateLimitRPS          float64
+	AuthRateLimitBurst        int
+	AuthAccountRateLimitRPS   float64
+	AuthAccountRateLimitBurst int
+	Logger                    *slog.Logger
+	Metrics                   *observability.Metrics
 }
 
 func NewHTTPServer(deps ServerDeps) *HTTPServer {
@@ -55,6 +61,22 @@ func NewHTTPServer(deps ServerDeps) *HTTPServer {
 	burst := deps.RateLimitBurst
 	if burst <= 0 {
 		burst = 100
+	}
+	authIPRPS := deps.AuthRateLimitRPS
+	if authIPRPS <= 0 {
+		authIPRPS = 10.0 / 60.0
+	}
+	authIPBurst := deps.AuthRateLimitBurst
+	if authIPBurst <= 0 {
+		authIPBurst = 10
+	}
+	authAcctRPS := deps.AuthAccountRateLimitRPS
+	if authAcctRPS <= 0 {
+		authAcctRPS = 5.0 / 60.0
+	}
+	authAcctBurst := deps.AuthAccountRateLimitBurst
+	if authAcctBurst <= 0 {
+		authAcctBurst = 5
 	}
 
 	s := &HTTPServer{
@@ -71,6 +93,8 @@ func NewHTTPServer(deps ServerDeps) *HTTPServer {
 		allowedOrigins:      deps.AllowedOrigins,
 		initialBalanceCents: deps.InitialBalanceCents,
 		limiter:             NewRateLimiter(rps, burst),
+		authIPLimiter:       NewRateLimiter(authIPRPS, authIPBurst),
+		authAccountLimiter:  NewRateLimiter(authAcctRPS, authAcctBurst),
 		logger:              deps.Logger,
 		metrics:             deps.Metrics,
 	}
