@@ -27,16 +27,30 @@ func TestOrchestratorRealWebSocketBotsAndCleanStop(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/auth/login", func(w http.ResponseWriter, _ *http.Request) {
-		http.SetCookie(w, &http.Cookie{Name: "__Host-bidpulse_session", Value: "admin-sess", Path: "/"})
+		http.SetCookie(w, &http.Cookie{
+			Name:     "__Host-bidpulse_session",
+			Value:    uuid.NewString(),
+			Path:     "/",
+			HttpOnly: true,
+			Secure:   true,
+			SameSite: http.SameSiteLaxMode,
+		})
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"user_id": uuid.NewString(), "display_name": "Admin", "role": "admin", "csrf_token": "csrf-1",
+			"user_id": uuid.NewString(), "display_name": "Admin", "role": "admin", "csrf_token": uuid.NewString(),
 		})
 	})
 	mux.HandleFunc("POST /api/v1/auth/register", func(w http.ResponseWriter, _ *http.Request) {
-		http.SetCookie(w, &http.Cookie{Name: "__Host-bidpulse_session", Value: "bot-sess", Path: "/"})
+		http.SetCookie(w, &http.Cookie{
+			Name:     "__Host-bidpulse_session",
+			Value:    uuid.NewString(),
+			Path:     "/",
+			HttpOnly: true,
+			Secure:   true,
+			SameSite: http.SameSiteLaxMode,
+		})
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"user_id": uuid.NewString(), "display_name": "Bot", "role": "bidder", "csrf_token": "csrf-bot",
+			"user_id": uuid.NewString(), "display_name": "Bot", "role": "bidder", "csrf_token": uuid.NewString(),
 		})
 	})
 	mux.HandleFunc("POST /api/v1/auth/ws-ticket", func(w http.ResponseWriter, _ *http.Request) {

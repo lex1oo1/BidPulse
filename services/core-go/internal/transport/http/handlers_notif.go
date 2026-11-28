@@ -115,10 +115,7 @@ func (s *HTTPServer) handleUpdateNotificationPreferences(w http.ResponseWriter, 
 		return
 	}
 
-	clearWebhook := false
-	if req.WebhookURL != nil && strings.TrimSpace(*req.WebhookURL) == "" {
-		clearWebhook = true
-	}
+	clearWebhook := req.WebhookURL != nil && strings.TrimSpace(*req.WebhookURL) == ""
 
 	prefs, err := s.notifications.UpdatePreferences(r.Context(), authCtx.User.ID, req.EmailEnabled, req.WebhookURL, clearWebhook, req.WebhookSecret)
 	if err != nil {

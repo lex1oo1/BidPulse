@@ -129,7 +129,7 @@ func (c *RESTClient) FundWalletAdmin(ctx context.Context, userID string, amountC
 	}, idempotencyKey, nil)
 }
 
-func (c *RESTClient) doJSON(ctx context.Context, method, path string, body any, idempotencyKey string, dst any) error {
+func (c *RESTClient) doJSON(ctx context.Context, method, path string, body any, idempotencyKey string, dst any) (retErr error) {
 	var bodyReader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -163,7 +163,11 @@ func (c *RESTClient) doJSON(ctx context.Context, method, path string, body any, 
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil && retErr == nil {
+			retErr = closeErr
+		}
+	}()
 
 	for _, cookie := range resp.Cookies() {
 		if cookie.Name == "__Host-bidpulse_session" && cookie.Value != "" {

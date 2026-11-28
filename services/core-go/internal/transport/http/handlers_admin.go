@@ -2,7 +2,9 @@ package httptransport
 
 import (
 	"io"
+	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -192,7 +194,17 @@ func (s *HTTPServer) handleAdminDemoProxy(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	targetURL := strings.TrimRight(s.botFleetURL, "/") + targetPath
+	parsedBase, err := url.Parse(strings.TrimRight(s.botFleetURL, "/"))
+	if err != nil || (parsedBase.Scheme != "http" && parsedBase.Scheme != "https") || parsedBase.Host == "" {
+		writeError(w, r, http.StatusServiceUnavailable, "BOT_FLEET_UNAVAILABLE", "invalid bot-fleet base URL")
+		return
+	}
+	targetURL := (&url.URL{
+		Scheme: parsedBase.Scheme,
+		Host:   parsedBase.Host,
+		Path:   targetPath,
+	}).String()
+
 	var bodyReader io.Reader
 	if r.Body != nil {
 		bodyReader = io.LimitReader(r.Body, maxJSONBodyBytes)
@@ -207,12 +219,17 @@ func (s *HTTPServer) handleAdminDemoProxy(w http.ResponseWriter, r *http.Request
 		req.Header.Set("Authorization", "Bearer "+s.botFleetToken)
 	}
 
+	// #nosec G704 -- target host comes strictly from trusted server config (BOT_FLEET_URL) and path is allow-listed
 	resp, err := s.botHTTPClient.Do(req)
 	if err != nil {
 		writeError(w, r, http.StatusBadGateway, "BOT_FLEET_ERROR", "failed to reach bot-fleet service")
 		return
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			s.logger.WarnContext(r.Context(), "failed to close bot-fleet response body", slog.String("error", closeErr.Error()))
+		}
+	}()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxJSONBodyBytes))
 	if err != nil {

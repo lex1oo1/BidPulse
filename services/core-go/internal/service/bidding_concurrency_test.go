@@ -276,7 +276,7 @@ func TestAntiSnipingSettlementAndOutboxRelay(t *testing.T) {
 	}))
 	defer whServer.Close()
 
-	secret := "whsec_integration_secret_123456"
+	secret := "whsec_" + uuid.NewString()
 	_, err := notifs.UpdatePreferences(ctx, b1.User.ID, nil, &whServer.URL, false, &secret)
 	if err != nil {
 		t.Fatalf("update prefs: %v", err)

@@ -1,7 +1,8 @@
 package strategy
 
 import (
-	"math/rand/v2"
+	"crypto/rand"
+	"math/big"
 	"time"
 )
 
@@ -68,7 +69,7 @@ func Decide(profile Profile, view AuctionView, now time.Time) Decision {
 			jump = 100
 		}
 		amount := view.MinNextBidCents
-		if amount+jump <= profile.MaxBudgetCents && rand.IntN(3) == 0 {
+		if amount+jump <= profile.MaxBudgetCents && cryptoRandInt64(3) == 0 {
 			amount += jump
 		}
 		return Decision{
@@ -117,5 +118,16 @@ func randomBetween(minD, maxD time.Duration) time.Duration {
 		return minD
 	}
 	delta := maxD - minD
-	return minD + time.Duration(rand.Int64N(int64(delta)))
+	return minD + time.Duration(cryptoRandInt64(int64(delta)))
+}
+
+func cryptoRandInt64(maxVal int64) int64 {
+	if maxVal <= 0 {
+		return 0
+	}
+	n, err := rand.Int(rand.Reader, big.NewInt(maxVal))
+	if err != nil {
+		return 0
+	}
+	return n.Int64()
 }
