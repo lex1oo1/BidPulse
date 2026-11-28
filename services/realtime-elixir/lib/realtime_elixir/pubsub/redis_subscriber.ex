@@ -8,6 +8,9 @@ defmodule RealtimeElixir.PubSub.RedisSubscriber do
 
   alias RealtimeElixir.Auctions.{AuctionServer, AuctionSupervisor}
 
+  @uuid_regex ~r/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+  @safe_id_regex ~r/^[A-Za-z0-9_-]{1,64}$/
+
   def start_link(opts \\ []) do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   end
@@ -34,37 +37,63 @@ defmodule RealtimeElixir.PubSub.RedisSubscriber do
     end
   end
 
-  defp dispatch_envelope("bidpulse:auction:" <> auction_id, envelope) do
-    event_type = Map.get(envelope, "event_type")
-    payload = Map.get(envelope, "payload", %{})
+  defp dispatch_envelope("bidpulse:auction:" <> auction_id, %{"payload" => payload} = envelope)
+       when is_map(payload) do
+    if Regex.match?(@uuid_regex, auction_id) do
+      case Map.get(envelope, "event_type") do
+        "bid_accepted" ->
+          _ = AuctionSupervisor.ensure_started(auction_id)
+          AuctionServer.apply_bid_accepted(auction_id, payload)
+          :ok
 
-    case event_type do
-      "bid_accepted" ->
-        _ = AuctionSupervisor.ensure_started(auction_id)
-        AuctionServer.apply_bid_accepted(auction_id, payload)
-        :ok
+        "auction_settled" ->
+          _ = AuctionSupervisor.ensure_started(auction_id)
+          AuctionServer.apply_auction_settled(auction_id, payload)
+          :ok
 
-      "auction_settled" ->
-        _ = AuctionSupervisor.ensure_started(auction_id)
-        AuctionServer.apply_auction_settled(auction_id, payload)
-        :ok
-
-      _ ->
-        :ok
+        _ ->
+          :ok
+      end
+    else
+      Logger.warning("Ignoring PubSub auction event with invalid auction_id")
+      {:error, :invalid_payload}
     end
   end
 
-  defp dispatch_envelope("bidpulse:lobby", envelope) do
-    payload = Map.get(envelope, "payload", %{})
+  defp dispatch_envelope("bidpulse:auction:" <> _auction_id, _envelope) do
+    {:error, :invalid_payload}
+  end
+
+  defp dispatch_envelope("bidpulse:lobby", %{"payload" => payload}) when is_map(payload) do
     RealtimeElixirWeb.Endpoint.broadcast("lobby:auctions", "auction_updated", payload)
   end
 
-  defp dispatch_envelope("bidpulse:user:" <> user_id, envelope) do
-    payload = Map.get(envelope, "payload", %{})
-    RealtimeElixirWeb.Endpoint.broadcast("user:#{user_id}", "user_notification", payload)
+  defp dispatch_envelope("bidpulse:lobby", _envelope), do: {:error, :invalid_payload}
+
+  defp dispatch_envelope("bidpulse:user:" <> user_id, envelope) when is_map(envelope) do
+    if Regex.match?(@safe_id_regex, user_id) do
+      dispatch_user_event(
+        user_id,
+        Map.get(envelope, "event_type"),
+        Map.get(envelope, "payload", %{})
+      )
+    else
+      Logger.warning("Ignoring PubSub user event with invalid user_id")
+      {:error, :invalid_payload}
+    end
   end
 
   defp dispatch_envelope(_channel, _envelope), do: :ok
+
+  defp dispatch_user_event(user_id, "session_revoked", _payload) do
+    RealtimeElixirWeb.Endpoint.broadcast("users_socket:#{user_id}", "disconnect", %{})
+  end
+
+  defp dispatch_user_event(user_id, _event_type, payload) when is_map(payload) do
+    RealtimeElixirWeb.Endpoint.broadcast("user:#{user_id}", "user_notification", payload)
+  end
+
+  defp dispatch_user_event(_user_id, _event_type, _payload), do: {:error, :invalid_payload}
 
   @impl true
   def init(_opts) do

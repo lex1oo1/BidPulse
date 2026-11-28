@@ -15,15 +15,29 @@ defmodule RealtimeElixir.RateLimiter do
   def allow?(key, limit, window_ms) when is_integer(limit) and limit > 0 and window_ms > 0 do
     now_ms = System.monotonic_time(:millisecond)
     bucket = div(now_ms, window_ms)
+    elapsed_in_bucket = rem(now_ms, window_ms)
+    prev_weight = (window_ms - elapsed_in_bucket) / window_ms
     ets_key = {key, bucket}
+    prev_key = {key, bucket - 1}
     expires_at = (bucket + 2) * window_ms
 
-    case :ets.update_counter(@table, ets_key, {2, 1}, {ets_key, 0, expires_at}) do
-      count when count <= limit -> true
-      _ -> false
+    prev_count =
+      case :ets.lookup(@table, prev_key) do
+        [{^prev_key, count, _}] -> count
+        _ -> 0
+      end
+
+    curr_count = :ets.update_counter(@table, ets_key, {2, 1}, {ets_key, 0, expires_at})
+    estimated = prev_count * prev_weight + curr_count
+
+    if estimated <= limit do
+      true
+    else
+      _ = :ets.update_counter(@table, ets_key, {2, -1})
+      false
     end
   rescue
-    ArgumentError -> true
+    ArgumentError -> false
   end
 
   @spec reset!() :: :ok

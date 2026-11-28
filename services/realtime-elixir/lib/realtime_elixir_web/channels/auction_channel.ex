@@ -88,8 +88,8 @@ defmodule RealtimeElixirWeb.AuctionChannel do
     auction_id = socket.assigns.auction_id
     user_id = socket.assigns.user_id
 
-    with {:ok, amount_cents, idempotency_key} <- validate_bid_payload(payload),
-         true <- RateLimiter.allow?({:bid, user_id}, @bid_rate_limit, @bid_rate_window_ms) do
+    with true <- RateLimiter.allow?({:bid, user_id}, @bid_rate_limit, @bid_rate_window_ms),
+         {:ok, amount_cents, idempotency_key} <- validate_bid_payload(payload) do
       case CoreClient.place_bid(%{
              auction_id: auction_id,
              bidder_id: user_id,
@@ -130,9 +130,14 @@ defmodule RealtimeElixirWeb.AuctionChannel do
       end
     else
       false ->
+        safe_idempotency =
+          if is_map(payload) and is_binary(Map.get(payload, "idempotency_key")),
+            do: Map.get(payload, "idempotency_key"),
+            else: ""
+
         rejection = %{
           "auction_id" => auction_id,
-          "idempotency_key" => Map.get(payload, "idempotency_key", ""),
+          "idempotency_key" => safe_idempotency,
           "reason" => "RATE_LIMITED",
           "message" => "too many bid requests",
           "min_next_bid_cents" => 0,
@@ -148,8 +153,10 @@ defmodule RealtimeElixirWeb.AuctionChannel do
     end
   end
 
+  @max_amount_cents 1_000_000_000_000
+
   defp validate_bid_payload(%{"amount_cents" => amount, "idempotency_key" => key})
-       when is_integer(amount) and amount > 0 and is_binary(key) do
+       when is_integer(amount) and amount > 0 and amount <= @max_amount_cents and is_binary(key) do
     if Regex.match?(@idempotency_regex, key) do
       {:ok, amount, key}
     else

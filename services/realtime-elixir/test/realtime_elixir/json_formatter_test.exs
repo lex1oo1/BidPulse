@@ -36,4 +36,31 @@ defmodule RealtimeElixir.Observability.JsonFormatterTest do
     assert String.ends_with?(decoded["reason"], "...[truncated]")
     assert byte_size(decoded["reason"]) < 540
   end
+
+  test "scrubs nested reports, ws_ticket strings, and preserves UTF-8 on truncation" do
+    multibyte = String.duplicate("é", 300)
+
+    event = %{
+      level: :info,
+      msg:
+        {:report,
+         %{
+           url: "wss://ws.test/socket?ws_ticket=secret999",
+           nested: %{password: "hunter2"},
+           note: multibyte
+         }},
+      meta: %{
+        time: 1_764_244_800_000_000,
+        reason: multibyte
+      }
+    }
+
+    encoded = event |> JsonFormatter.format(%{}) |> IO.iodata_to_binary()
+    decoded = Jason.decode!(encoded)
+    assert String.valid?(decoded["msg"])
+    assert String.valid?(decoded["reason"])
+    refute decoded["msg"] =~ "secret999"
+    refute decoded["msg"] =~ "hunter2"
+    assert decoded["msg"] =~ "[REDACTED]"
+  end
 end

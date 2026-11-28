@@ -298,9 +298,9 @@ defmodule RealtimeElixir.Auctions.AuctionServer do
   end
 
   defp apply_settled_event(state, event) do
-    incoming_version = fetch_field(event, :version) || 0
+    incoming_version = fetch_field(event, :version)
 
-    if incoming_version > state.snapshot.version do
+    if is_integer(incoming_version) and incoming_version > state.snapshot.version do
       status = fetch_field(event, :status) || "SETTLED"
       final_price = fetch_field(event, :final_price_cents) || state.snapshot.current_price_cents
       total_bids = fetch_field(event, :total_bids) || state.snapshot.bid_count

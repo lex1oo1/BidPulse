@@ -44,4 +44,60 @@ defmodule RealtimeElixirWeb.HealthEndpointTest do
     assert metrics_conn.status == 200
     assert metrics_conn.resp_body =~ "bidpulse_"
   end
+
+  test "enforces /metrics Bearer auth when configured and supports HSTS" do
+    on_exit(fn ->
+      Application.delete_env(:realtime_elixir, :metrics_auth_token)
+      Application.delete_env(:realtime_elixir, :enable_hsts)
+    end)
+
+    Application.put_env(:realtime_elixir, :metrics_auth_token, "metrics-secret-token")
+    Application.put_env(:realtime_elixir, :enable_hsts, true)
+
+    unauth_conn = conn(:get, "/metrics") |> RealtimeElixirWeb.Endpoint.call([])
+    assert unauth_conn.status == 401
+
+    bad_conn =
+      conn(:get, "/metrics")
+      |> put_req_header("authorization", "Bearer wrong-token")
+      |> RealtimeElixirWeb.Endpoint.call([])
+
+    assert bad_conn.status == 401
+
+    ok_conn =
+      conn(:get, "/metrics")
+      |> put_req_header("authorization", "Bearer metrics-secret-token")
+      |> RealtimeElixirWeb.Endpoint.call([])
+
+    assert ok_conn.status == 200
+
+    assert get_resp_header(ok_conn, "strict-transport-security") == [
+             "max-age=63072000; includeSubDomains"
+           ]
+  end
+
+  test "Endpoint.check_origin? normalizes case and default ports and fails closed by default" do
+    orig = Application.get_env(:realtime_elixir, RealtimeElixirWeb.Endpoint, [])
+
+    on_exit(fn ->
+      Application.put_env(:realtime_elixir, RealtimeElixirWeb.Endpoint, orig)
+    end)
+
+    Application.put_env(
+      :realtime_elixir,
+      RealtimeElixirWeb.Endpoint,
+      Keyword.delete(orig, :check_origin)
+    )
+
+    refute RealtimeElixirWeb.Endpoint.check_origin?(URI.parse("https://app.example.com"))
+
+    Application.put_env(
+      :realtime_elixir,
+      RealtimeElixirWeb.Endpoint,
+      Keyword.put(orig, :check_origin, ["https://app.example.com"])
+    )
+
+    assert RealtimeElixirWeb.Endpoint.check_origin?(URI.parse("HTTPS://APP.EXAMPLE.COM:443"))
+    refute RealtimeElixirWeb.Endpoint.check_origin?(URI.parse("https://evil.example.com"))
+  end
 end
