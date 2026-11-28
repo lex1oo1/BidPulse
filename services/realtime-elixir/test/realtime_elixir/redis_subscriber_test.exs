@@ -99,5 +99,30 @@ defmodule RealtimeElixir.RedisSubscriberTest do
 
     assert {:error, :invalid_payload} =
              RedisSubscriber.route_message("bidpulse:lobby", "{broken-json")
+
+    assert {:error, :invalid_payload} =
+             RedisSubscriber.route_message(
+               "bidpulse:auction:not-a-uuid",
+               Jason.encode!(%{"event_type" => "bid_accepted", "payload" => %{"version" => 2}})
+             )
+
+    assert {:error, :invalid_payload} =
+             RedisSubscriber.route_message(
+               "bidpulse:lobby",
+               Jason.encode!(%{
+                 "event_type" => "auction_status_changed",
+                 "payload" => "bad-scalar"
+               })
+             )
+
+    Phoenix.PubSub.subscribe(RealtimeElixir.PubSub, "users_socket:user-42")
+
+    revoke_msg = Jason.encode!(%{"event_type" => "session_revoked", "payload" => %{}})
+    assert :ok = RedisSubscriber.route_message("bidpulse:user:user-42", revoke_msg)
+
+    assert_receive %Phoenix.Socket.Broadcast{
+      topic: "users_socket:user-42",
+      event: "disconnect"
+    }
   end
 end

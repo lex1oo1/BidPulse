@@ -5,7 +5,13 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"regexp"
 	"strings"
+)
+
+var (
+	dsnCredPattern        = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://[^:\s/@]+:)[^@\s/]+(@)`)
+	secretQueryArgPattern = regexp.MustCompile(`(?i)((?:ws_ticket|token|password|secret)=)[^&\s"']+`)
 )
 
 type ctxKey string
@@ -29,6 +35,7 @@ var sensitiveAttrKeys = map[string]struct{}{
 	"session_hash_pepper":    {},
 	"webhook_encryption_key": {},
 	"bot_fleet_token":        {},
+	"grpc_auth_token":        {},
 }
 
 // LoggerOptions configures structured slog initialization.
@@ -90,6 +97,14 @@ func NewLoggerWithOptions(out io.Writer, opts LoggerOptions) *slog.Logger {
 func redactSensitiveAttr(_ []string, a slog.Attr) slog.Attr {
 	if _, redacted := sensitiveAttrKeys[strings.ToLower(strings.TrimSpace(a.Key))]; redacted {
 		return slog.String(a.Key, "[REDACTED]")
+	}
+	if a.Value.Kind() == slog.KindString {
+		val := a.Value.String()
+		scrubbed := dsnCredPattern.ReplaceAllString(val, "$1[REDACTED]$2")
+		scrubbed = secretQueryArgPattern.ReplaceAllString(scrubbed, "$1[REDACTED]")
+		if scrubbed != val {
+			return slog.String(a.Key, scrubbed)
+		}
 	}
 	return a
 }

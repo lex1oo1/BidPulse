@@ -95,6 +95,9 @@ func VerifyPasswordContext(ctx context.Context, password, encodedHash string) (b
 	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &memory, &timeCost, &threads); err != nil {
 		return false, errors.New("invalid argon2id parameters")
 	}
+	if timeCost < 1 || timeCost > 10 || threads < 1 || threads > 16 || memory < 8*uint32(threads) || memory > 512*1024 {
+		return false, errors.New("argon2id parameters out of bounds")
+	}
 
 	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
 	if err != nil {
@@ -106,8 +109,8 @@ func VerifyPasswordContext(ctx context.Context, password, encodedHash string) (b
 	}
 
 	keyLen := uint32(len(expectedHash))
-	if keyLen == 0 {
-		return false, errors.New("empty hash")
+	if keyLen < 16 || keyLen > 128 {
+		return false, errors.New("invalid argon2id hash length")
 	}
 
 	if err := acquireArgonSlot(ctx); err != nil {

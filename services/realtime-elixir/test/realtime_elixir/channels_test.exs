@@ -202,4 +202,23 @@ defmodule RealtimeElixirWeb.ChannelsTest do
     assert_push("user_notification", %{"type" => "OUTBID", "unread_count" => 1})
     assert_push("user_notification", %{"type" => "OUTBID", "unread_count" => 1})
   end
+
+  test "AuctionChannel rejects oversized bid amounts above MaxAmountCents" do
+    auction_id = "66666666-6666-4666-8666-666666666666"
+    seed_active_auction(auction_id)
+    on_exit(fn -> AuctionSupervisor.stop_auction(auction_id) end)
+
+    FakeCoreClient.put_ticket("t-max", %{user_id: "max-user", role: "bidder", display_name: "Max"})
+
+    {:ok, s_max} = connect_with_ticket("t-max")
+    {:ok, _snap, ch} = subscribe_and_join(s_max, AuctionChannel, "auction:#{auction_id}")
+
+    ref =
+      push(ch, "place_bid", %{
+        "amount_cents" => 1_000_000_000_001,
+        "idempotency_key" => "oversized-bid-key-0001"
+      })
+
+    assert_reply(ref, :error, %{"reason" => "INVALID_PAYLOAD"})
+  end
 end

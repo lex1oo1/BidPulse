@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -59,15 +60,27 @@ func NewRateLimiter(rps float64, burst int) *RateLimiter {
 	}
 }
 
+var validTraceRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
 func (rl *RateLimiter) Allow(key string) bool {
 	now := time.Now()
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
-	if len(rl.limiters) > 10000 {
+	if len(rl.limiters) >= 10000 {
 		for k, v := range rl.limiters {
 			if now.Sub(v.lastSeen) > 10*time.Minute {
 				delete(rl.limiters, k)
+			}
+		}
+		evicted := 0
+		for k := range rl.limiters {
+			if len(rl.limiters) < 10000 || evicted >= 128 {
+				break
+			}
+			if k != key {
+				delete(rl.limiters, k)
+				evicted++
 			}
 		}
 	}
@@ -97,11 +110,11 @@ func (s *HTTPServer) withCommonMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		reqID := strings.TrimSpace(r.Header.Get("X-Request-ID"))
-		if reqID == "" || len(reqID) > 64 {
+		if !validTraceRequestID.MatchString(reqID) {
 			reqID = uuid.NewString()
 		}
 		traceID := strings.TrimSpace(r.Header.Get("X-Trace-ID"))
-		if traceID == "" || len(traceID) > 64 {
+		if !validTraceRequestID.MatchString(traceID) {
 			traceID = reqID
 		}
 		ctx := observability.WithTraceContext(r.Context(), traceID, reqID)
@@ -146,7 +159,7 @@ func (s *HTTPServer) withCommonMiddleware(next http.Handler) http.Handler {
 		}
 
 		// Rate limit per client IP.
-		ipStr := clientIP(r)
+		ipStr := s.clientIP(r)
 		if !s.limiter.Allow(ipStr) {
 			writeError(w, r, http.StatusTooManyRequests, "RATE_LIMITED", "too many requests")
 			return
@@ -162,7 +175,11 @@ func (s *HTTPServer) withCommonMiddleware(next http.Handler) http.Handler {
 				writeError(rec, r, http.StatusInternalServerError, "INTERNAL_ERROR", "an unexpected error occurred")
 			}
 			if s.metrics != nil {
-				s.metrics.HTTPRequestsTotal.WithLabelValues(r.Method, r.URL.Path, strconv.Itoa(rec.status)).Inc()
+				route := r.Pattern
+				if route == "" {
+					route = "unmatched"
+				}
+				s.metrics.HTTPRequestsTotal.WithLabelValues(r.Method, route, strconv.Itoa(rec.status)).Inc()
 			}
 			s.logger.InfoContext(r.Context(), "http request",
 				slog.String("method", r.Method),
@@ -225,6 +242,42 @@ func (s *HTTPServer) isOriginAllowed(origin string) bool {
 
 func isStateChangingMethod(method string) bool {
 	return method == http.MethodPost || method == http.MethodPatch || method == http.MethodPut || method == http.MethodDelete
+}
+
+func (s *HTTPServer) clientIP(r *http.Request) string {
+	remote := clientIP(r)
+	if len(s.trustedProxies) == 0 {
+		return remote
+	}
+	peerIP := net.ParseIP(remote)
+	if peerIP == nil || !ipInCIDRs(peerIP, s.trustedProxies) {
+		return remote
+	}
+	xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For"))
+	if xff == "" {
+		return remote
+	}
+	parts := strings.Split(xff, ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		candidate := strings.TrimSpace(parts[i])
+		ip := net.ParseIP(candidate)
+		if ip == nil {
+			return remote
+		}
+		if !ipInCIDRs(ip, s.trustedProxies) {
+			return ip.String()
+		}
+	}
+	return remote
+}
+
+func ipInCIDRs(ip net.IP, cidrs []*net.IPNet) bool {
+	for _, n := range cidrs {
+		if n != nil && n.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 func clientIP(r *http.Request) string {

@@ -11,6 +11,7 @@ defmodule RealtimeElixir.Observability.JsonFormatter do
   @allowed_meta_keys ~w(
     trace_id request_id auction_id user_id channel pid reason module function
   )a
+  @scrubbed_string_keys MapSet.new(Enum.map(@scrubbed_keys, &Atom.to_string/1))
   @max_value_bytes 512
 
   @spec format(:logger.log_event(), :logger.formatter_config()) :: iodata()
@@ -75,23 +76,91 @@ defmodule RealtimeElixir.Observability.JsonFormatter do
     end)
   end
 
-  defp format_msg({:string, chardata}), do: IO.chardata_to_string(chardata)
-  defp format_msg({:report, report}), do: truncate(inspect(report))
-
-  defp format_msg({fmt, args}) when is_list(args) do
-    fmt |> :io_lib.format(args) |> IO.chardata_to_string()
+  defp format_msg({:string, chardata}) do
+    chardata |> IO.chardata_to_string() |> scrub_string() |> truncate()
   end
 
-  defp format_msg(other), do: truncate(inspect(other))
+  defp format_msg({:report, report}) do
+    report
+    |> scrub_term()
+    |> inspect(limit: 20, printable_limit: 512)
+    |> scrub_string()
+    |> truncate()
+  end
+
+  defp format_msg({fmt, args}) when is_list(args) do
+    fmt |> :io_lib.format(args) |> IO.chardata_to_string() |> scrub_string() |> truncate()
+  end
+
+  defp format_msg(other),
+    do: other |> inspect(limit: 20, printable_limit: 512) |> scrub_string() |> truncate()
 
   defp safe_value(v) when is_number(v) or is_boolean(v), do: v
   defp safe_value(v) when is_atom(v), do: Atom.to_string(v)
-  defp safe_value(v) when is_binary(v), do: truncate(v)
-  defp safe_value(v), do: v |> inspect() |> truncate()
+  defp safe_value(v) when is_binary(v), do: v |> scrub_string() |> truncate()
+
+  defp safe_value(v),
+    do:
+      v
+      |> scrub_term()
+      |> inspect(limit: 20, printable_limit: 512)
+      |> scrub_string()
+      |> truncate()
+
+  defp scrub_term(%_{} = struct), do: struct |> Map.from_struct() |> scrub_term()
+
+  defp scrub_term(map) when is_map(map) do
+    Map.new(map, fn {k, v} ->
+      if scrubbed_key?(k), do: {k, "[REDACTED]"}, else: {k, scrub_term(v)}
+    end)
+  end
+
+  defp scrub_term(list) when is_list(list) do
+    Enum.map(list, fn
+      {k, v} -> if scrubbed_key?(k), do: {k, "[REDACTED]"}, else: {k, scrub_term(v)}
+      item -> scrub_term(item)
+    end)
+  end
+
+  defp scrub_term(tuple) when is_tuple(tuple) do
+    tuple |> Tuple.to_list() |> scrub_term() |> List.to_tuple()
+  end
+
+  defp scrub_term(val) when is_binary(val), do: scrub_string(val)
+  defp scrub_term(val), do: val
+
+  defp scrubbed_key?(k) when is_atom(k), do: k in @scrubbed_keys
+
+  defp scrubbed_key?(k) when is_binary(k),
+    do: MapSet.member?(@scrubbed_string_keys, String.downcase(k))
+
+  defp scrubbed_key?(_), do: false
+
+  defp scrub_string(str) when is_binary(str) do
+    str
+    |> String.replace(~r/(ws_ticket=)[^&\s"']+/, "\\1[REDACTED]")
+    |> String.replace(~r/bidpulse-ticket\.[A-Za-z0-9._-]+/, "bidpulse-ticket.[REDACTED]")
+    |> String.replace(~r/(?i)(password|token|secret)\s*([:=])\s*[^\s,;'"\)]+/, "\\1\\2[REDACTED]")
+  end
 
   defp truncate(str) when byte_size(str) > @max_value_bytes do
-    binary_part(str, 0, @max_value_bytes) <> "...[truncated]"
+    utf8_prefix(str, @max_value_bytes) <> "...[truncated]"
   end
 
   defp truncate(str), do: str
+
+  defp utf8_prefix(str, max_bytes) do
+    case str do
+      <<prefix::binary-size(max_bytes), _rest::binary>> -> trim_incomplete_utf8(prefix)
+      _ -> str
+    end
+  end
+
+  defp trim_incomplete_utf8(bin) when is_binary(bin) do
+    if String.valid?(bin) do
+      bin
+    else
+      trim_incomplete_utf8(binary_part(bin, 0, byte_size(bin) - 1))
+    end
+  end
 end

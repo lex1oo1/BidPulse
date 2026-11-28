@@ -8,6 +8,7 @@ const ALLOWED_PREFIXES = new Set([
 
 const ALLOWED_METHODS = new Set(["GET", "POST", "PATCH"]);
 const STATE_CHANGING_METHODS = new Set(["POST", "PATCH", "PUT", "DELETE"]);
+const SAFE_SEGMENT_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 export function validateBffSegments(segments: string[]): { ok: true; path: string } | { ok: false; status: number; message: string } {
   if (!Array.isArray(segments) || segments.length === 0) {
@@ -15,7 +16,7 @@ export function validateBffSegments(segments: string[]): { ok: true; path: strin
   }
 
   for (const seg of segments) {
-    if (!seg || seg === "." || seg === ".." || seg.includes("/") || seg.includes("\\") || /%2e|%2f|%5c/i.test(seg)) {
+    if (!seg || !SAFE_SEGMENT_RE.test(seg)) {
       return { ok: false, status: 400, message: "invalid path segment" };
     }
   }
@@ -24,7 +25,20 @@ export function validateBffSegments(segments: string[]): { ok: true; path: strin
     return { ok: false, status: 403, message: "route not allow-listed" };
   }
 
-  return { ok: true, path: `/api/v1/${segments.join("/")}` };
+  return { ok: true, path: `/api/v1/${segments.map(encodeURIComponent).join("/")}` };
+}
+
+export function buildSafeCoreUrl(path: string, search: string): string | null {
+  try {
+    const base = new URL(getCoreApiBaseUrl());
+    const target = new URL(`${path}${search}`, base);
+    if (target.origin !== base.origin || !target.pathname.startsWith("/api/v1/")) {
+      return null;
+    }
+    return target.toString();
+  } catch {
+    return null;
+  }
 }
 
 export function validateSameOriginMutation(params: {

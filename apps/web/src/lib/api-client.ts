@@ -65,7 +65,7 @@ async function request<T>(
     try {
       parsed = JSON.parse(text) as Record<string, unknown>;
     } catch {
-      parsed = { message: text };
+      parsed = { message: `Request failed with status ${resp.status}` };
     }
   }
 

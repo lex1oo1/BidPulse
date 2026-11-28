@@ -19,8 +19,8 @@ func (s *Store) PlaceBidTx(ctx context.Context, input domain.PlaceBidInput) (dom
 	if err := domain.ValidateIdempotencyKey(input.IdempotencyKey); err != nil {
 		return domain.PlaceBidResult{}, err
 	}
-	if input.AmountCents <= 0 {
-		return domain.PlaceBidResult{}, fmt.Errorf("%w: amount_cents must be positive", domain.ErrInvalidInput)
+	if err := domain.ValidateAmountCents(input.AmountCents); err != nil {
+		return domain.PlaceBidResult{}, err
 	}
 
 	reqHash := domain.CanonicalRequestHash(
@@ -31,7 +31,7 @@ func (s *Store) PlaceBidTx(ctx context.Context, input domain.PlaceBidInput) (dom
 
 	var result domain.PlaceBidResult
 	err := withTx(ctx, s.Pool, func(tx pgx.Tx) error {
-		replayed, found, err := checkIdempotency[domain.PlaceBidResult](ctx, tx, "place_bid", input.BidderID, input.IdempotencyKey, reqHash)
+		replayed, found, err := claimIdempotency[domain.PlaceBidResult](ctx, tx, "place_bid", input.BidderID, input.IdempotencyKey, reqHash)
 		if err != nil {
 			if errors.Is(err, domain.ErrIdempotencyConflict) {
 				result = domain.PlaceBidResult{
@@ -49,8 +49,10 @@ func (s *Store) PlaceBidTx(ctx context.Context, input domain.PlaceBidInput) (dom
 			result = replayed
 			return nil
 		}
-		if err := insertInProgressIdempotency(ctx, tx, "place_bid", input.BidderID, input.IdempotencyKey, reqHash); err != nil {
-			return err
+
+		completeRejected := func(res domain.PlaceBidResult) error {
+			result = res
+			return completeIdempotency(ctx, tx, "place_bid", input.BidderID, input.IdempotencyKey, 200, res)
 		}
 
 		const lockAuctionSQL = `
@@ -73,8 +75,7 @@ func (s *Store) PlaceBidTx(ctx context.Context, input domain.PlaceBidInput) (dom
 			&auction.Version, &dbNow,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
-			result = rejectedBidResult(input.AuctionID, bidpulsev1.BidRejectionReason_BID_REJECTION_REASON_AUCTION_NOT_FOUND, "auction not found", domain.Auction{}, time.Now().UTC())
-			return nil
+			return completeRejected(rejectedBidResult(input.AuctionID, bidpulsev1.BidRejectionReason_BID_REJECTION_REASON_AUCTION_NOT_FOUND, "auction not found", domain.Auction{}, time.Now().UTC()))
 		}
 		if err != nil {
 			return fmt.Errorf("lock auction: %w", err)
@@ -82,24 +83,19 @@ func (s *Store) PlaceBidTx(ctx context.Context, input domain.PlaceBidInput) (dom
 
 		minNext := domain.MinNextBidCents(auction)
 		if auction.Status != domain.AuctionStatusActive {
-			result = rejectedBidResult(auction.ID, bidpulsev1.BidRejectionReason_BID_REJECTION_REASON_AUCTION_NOT_ACTIVE, "auction is not active", auction, dbNow)
-			return nil
+			return completeRejected(rejectedBidResult(auction.ID, bidpulsev1.BidRejectionReason_BID_REJECTION_REASON_AUCTION_NOT_ACTIVE, "auction is not active", auction, dbNow))
 		}
 		if !dbNow.Before(auction.EndsAt) {
-			result = rejectedBidResult(auction.ID, bidpulsev1.BidRejectionReason_BID_REJECTION_REASON_AUCTION_ENDED, "auction has already ended", auction, dbNow)
-			return nil
+			return completeRejected(rejectedBidResult(auction.ID, bidpulsev1.BidRejectionReason_BID_REJECTION_REASON_AUCTION_ENDED, "auction has already ended", auction, dbNow))
 		}
 		if input.BidderID == auction.SellerID {
-			result = rejectedBidResult(auction.ID, bidpulsev1.BidRejectionReason_BID_REJECTION_REASON_SELLER_CANNOT_BID, "seller cannot bid on own auction", auction, dbNow)
-			return nil
+			return completeRejected(rejectedBidResult(auction.ID, bidpulsev1.BidRejectionReason_BID_REJECTION_REASON_SELLER_CANNOT_BID, "seller cannot bid on own auction", auction, dbNow))
 		}
 		if auction.CurrentHighBidderID != nil && *auction.CurrentHighBidderID == input.BidderID {
-			result = rejectedBidResult(auction.ID, bidpulsev1.BidRejectionReason_BID_REJECTION_REASON_ALREADY_HIGHEST_BIDDER, "already the highest bidder", auction, dbNow)
-			return nil
+			return completeRejected(rejectedBidResult(auction.ID, bidpulsev1.BidRejectionReason_BID_REJECTION_REASON_ALREADY_HIGHEST_BIDDER, "already the highest bidder", auction, dbNow))
 		}
 		if input.AmountCents < minNext {
-			result = rejectedBidResult(auction.ID, bidpulsev1.BidRejectionReason_BID_REJECTION_REASON_BID_TOO_LOW, fmt.Sprintf("bid must be at least %d cents", minNext), auction, dbNow)
-			return nil
+			return completeRejected(rejectedBidResult(auction.ID, bidpulsev1.BidRejectionReason_BID_REJECTION_REASON_BID_TOO_LOW, fmt.Sprintf("bid must be at least %d cents", minNext), auction, dbNow))
 		}
 
 		// Deterministic ascending user_id lock order prevents deadlocks between concurrent bids.
@@ -117,8 +113,7 @@ func (s *Store) PlaceBidTx(ctx context.Context, input domain.PlaceBidInput) (dom
 			return fmt.Errorf("bidder wallet: %w", domain.ErrNotFound)
 		}
 		if bidderWallet.AvailableCents < input.AmountCents {
-			result = rejectedBidResult(auction.ID, bidpulsev1.BidRejectionReason_BID_REJECTION_REASON_INSUFFICIENT_FUNDS, "insufficient available wallet balance", auction, dbNow)
-			return nil
+			return completeRejected(rejectedBidResult(auction.ID, bidpulsev1.BidRejectionReason_BID_REJECTION_REASON_INSUFFICIENT_FUNDS, "insufficient available wallet balance", auction, dbNow))
 		}
 
 		var bidderName string
@@ -137,7 +132,10 @@ func (s *Store) PlaceBidTx(ctx context.Context, input domain.PlaceBidInput) (dom
 		}
 
 		newAvail := bidderWallet.AvailableCents - input.AmountCents
-		newLocked := bidderWallet.LockedCents + input.AmountCents
+		newLocked, err := domain.CheckedAddInt64(bidderWallet.LockedCents, input.AmountCents)
+		if err != nil {
+			return err
+		}
 		if err := updateWalletAndLedger(ctx, tx, input.BidderID, &auction.ID, &bidID, domain.LedgerEscrowLock, -input.AmountCents, input.AmountCents, newAvail, newLocked, "bid_lock:"+bidID.String()); err != nil {
 			return err
 		}
@@ -152,7 +150,10 @@ func (s *Store) PlaceBidTx(ctx context.Context, input domain.PlaceBidInput) (dom
 				return fmt.Errorf("previous high bidder wallet: %w", domain.ErrNotFound)
 			}
 			releasedEscrowCents = auction.CurrentPriceCents
-			prevAvail := prevWallet.AvailableCents + releasedEscrowCents
+			prevAvail, err := domain.CheckedAddInt64(prevWallet.AvailableCents, releasedEscrowCents)
+			if err != nil {
+				return err
+			}
 			prevLocked := prevWallet.LockedCents - releasedEscrowCents
 			if err := updateWalletAndLedger(ctx, tx, prevID, &auction.ID, &bidID, domain.LedgerEscrowRelease, releasedEscrowCents, -releasedEscrowCents, prevAvail, prevLocked, "bid_release:"+bidID.String()); err != nil {
 				return err
@@ -182,7 +183,10 @@ func (s *Store) PlaceBidTx(ctx context.Context, input domain.PlaceBidInput) (dom
 			return fmt.Errorf("update auction on bid: %w", err)
 		}
 
-		nextMin := input.AmountCents + auction.MinIncrementCents
+		nextMin, err := domain.CheckedAddInt64(input.AmountCents, auction.MinIncrementCents)
+		if err != nil {
+			return err
+		}
 		bidAcceptedPayload, _ := json.Marshal(map[string]any{
 			"auction_id":          auction.ID.String(),
 			"bid_id":              bidID.String(),
@@ -283,7 +287,7 @@ func (s *Store) SettleAuctionTx(ctx context.Context, auctionID uuid.UUID, idempo
 
 	var result domain.SettleAuctionResult
 	err := withTx(ctx, s.Pool, func(tx pgx.Tx) error {
-		replayed, found, err := checkIdempotency[domain.SettleAuctionResult](ctx, tx, "settle_auction", auctionID, idempotencyKey, reqHash)
+		replayed, found, err := claimIdempotency[domain.SettleAuctionResult](ctx, tx, "settle_auction", auctionID, idempotencyKey, reqHash)
 		if err != nil {
 			return err
 		}
@@ -291,12 +295,9 @@ func (s *Store) SettleAuctionTx(ctx context.Context, auctionID uuid.UUID, idempo
 			result = replayed
 			return nil
 		}
-		if err := insertInProgressIdempotency(ctx, tx, "settle_auction", auctionID, idempotencyKey, reqHash); err != nil {
-			return err
-		}
 
 		const lockSQL = `
-			SELECT id, seller_id, title, current_price_cents, current_high_bid_id, current_high_bidder_id,
+			SELECT id, seller_id, title, reserve_price_cents, current_price_cents, current_high_bid_id, current_high_bidder_id,
 			       bid_count, status, ends_at, settled_at, version, NOW()
 			FROM auctions
 			WHERE id = $1
@@ -304,7 +305,7 @@ func (s *Store) SettleAuctionTx(ctx context.Context, auctionID uuid.UUID, idempo
 		var auction domain.Auction
 		var dbNow time.Time
 		err = tx.QueryRow(ctx, lockSQL, auctionID).Scan(
-			&auction.ID, &auction.SellerID, &auction.Title, &auction.CurrentPriceCents,
+			&auction.ID, &auction.SellerID, &auction.Title, &auction.ReservePriceCents, &auction.CurrentPriceCents,
 			&auction.CurrentHighBidID, &auction.CurrentHighBidderID,
 			&auction.BidCount, &auction.Status, &auction.EndsAt, &auction.SettledAt, &auction.Version, &dbNow,
 		)
@@ -345,7 +346,26 @@ func (s *Store) SettleAuctionTx(ctx context.Context, auctionID uuid.UUID, idempo
 		}
 
 		newVersion := auction.Version + 1
-		if auction.CurrentHighBidderID == nil || auction.BidCount == 0 {
+		if auction.CurrentHighBidderID == nil || auction.BidCount == 0 || (auction.ReservePriceCents != nil && auction.CurrentPriceCents < *auction.ReservePriceCents) {
+			if auction.CurrentHighBidderID != nil && auction.CurrentPriceCents > 0 {
+				highID := *auction.CurrentHighBidderID
+				wallets, err := lockWalletsAscending(ctx, tx, []uuid.UUID{highID})
+				if err != nil {
+					return err
+				}
+				w := wallets[highID]
+				rel := auction.CurrentPriceCents
+				newAvail, err := domain.CheckedAddInt64(w.AvailableCents, rel)
+				if err != nil {
+					return err
+				}
+				if err := updateWalletAndLedger(ctx, tx, highID, &auction.ID, auction.CurrentHighBidID, domain.LedgerEscrowRelease, rel, -rel, newAvail, w.LockedCents-rel, "reserve_release:"+auction.ID.String()); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, `UPDATE bids SET status = 'LOST' WHERE auction_id = $1`, auction.ID); err != nil {
+					return fmt.Errorf("mark reserve-unmet bids lost: %w", err)
+				}
+			}
 			if _, err := tx.Exec(ctx, `UPDATE auctions SET status = 'NO_BIDS', settled_at = $2, version = $3 WHERE id = $1`, auction.ID, dbNow, newVersion); err != nil {
 				return fmt.Errorf("settle no bids: %w", err)
 			}
@@ -355,7 +375,7 @@ func (s *Store) SettleAuctionTx(ctx context.Context, auctionID uuid.UUID, idempo
 				"winner_id":           nil,
 				"winner_display_name": nil,
 				"final_price_cents":   0,
-				"total_bids":          0,
+				"total_bids":          auction.BidCount,
 				"settled_at":          dbNow.UTC().Format(time.RFC3339Nano),
 				"version":             newVersion,
 			})
@@ -365,6 +385,7 @@ func (s *Store) SettleAuctionTx(ctx context.Context, auctionID uuid.UUID, idempo
 			result = domain.SettleAuctionResult{
 				AuctionID: auction.ID,
 				Status:    domain.AuctionStatusNoBids,
+				TotalBids: auction.BidCount,
 				SettledAt: dbNow,
 				Version:   newVersion,
 			}
@@ -390,7 +411,11 @@ func (s *Store) SettleAuctionTx(ctx context.Context, auctionID uuid.UUID, idempo
 		if err := updateWalletAndLedger(ctx, tx, winnerID, &auction.ID, auction.CurrentHighBidID, domain.LedgerEscrowCapture, 0, -finalPrice, winnerWallet.AvailableCents, winnerWallet.LockedCents-finalPrice, "settle_capture:"+auction.ID.String()); err != nil {
 			return err
 		}
-		if err := updateWalletAndLedger(ctx, tx, auction.SellerID, &auction.ID, auction.CurrentHighBidID, domain.LedgerDeposit, finalPrice, 0, sellerWallet.AvailableCents+finalPrice, sellerWallet.LockedCents, "settle_proceeds:"+auction.ID.String()); err != nil {
+		sellerAvailAfter, err := domain.CheckedAddInt64(sellerWallet.AvailableCents, finalPrice)
+		if err != nil {
+			return err
+		}
+		if err := updateWalletAndLedger(ctx, tx, auction.SellerID, &auction.ID, auction.CurrentHighBidID, domain.LedgerDeposit, finalPrice, 0, sellerAvailAfter, sellerWallet.LockedCents, "settle_proceeds:"+auction.ID.String()); err != nil {
 			return err
 		}
 
@@ -583,16 +608,13 @@ func (s *Store) CancelAuctionTx(ctx context.Context, auctionID, actorID uuid.UUI
 
 	var cancelled domain.Auction
 	err := withTx(ctx, s.Pool, func(tx pgx.Tx) error {
-		replayed, found, err := checkIdempotency[domain.Auction](ctx, tx, "cancel_auction", actorID, idempotencyKey, reqHash)
+		replayed, found, err := claimIdempotency[domain.Auction](ctx, tx, "cancel_auction", actorID, idempotencyKey, reqHash)
 		if err != nil {
 			return err
 		}
 		if found {
 			cancelled = replayed
 			return nil
-		}
-		if err := insertInProgressIdempotency(ctx, tx, "cancel_auction", actorID, idempotencyKey, reqHash); err != nil {
-			return err
 		}
 
 		const lockSQL = `
@@ -629,7 +651,11 @@ func (s *Store) CancelAuctionTx(ctx context.Context, auctionID, actorID uuid.UUI
 			}
 			w := wallets[highID]
 			rel := cancelled.CurrentPriceCents
-			if err := updateWalletAndLedger(ctx, tx, highID, &cancelled.ID, cancelled.CurrentHighBidID, domain.LedgerEscrowRelease, rel, -rel, w.AvailableCents+rel, w.LockedCents-rel, "cancel_release:"+cancelled.ID.String()); err != nil {
+			availAfter, err := domain.CheckedAddInt64(w.AvailableCents, rel)
+			if err != nil {
+				return err
+			}
+			if err := updateWalletAndLedger(ctx, tx, highID, &cancelled.ID, cancelled.CurrentHighBidID, domain.LedgerEscrowRelease, rel, -rel, availAfter, w.LockedCents-rel, "cancel_release:"+cancelled.ID.String()); err != nil {
 				return err
 			}
 		}
@@ -858,20 +884,32 @@ func insertUserNotificationTx(
 	return insertOutboxEvent(ctx, tx, "notification", notifID, "user_notification", "bidpulse:user:"+userID.String(), wsPayload, traceID)
 }
 
-func checkIdempotency[T any](ctx context.Context, tx pgx.Tx, scope string, actorID uuid.UUID, key string, reqHash []byte) (T, bool, error) {
+// claimIdempotency atomically checks or claims an idempotency key inside a transaction,
+// handling concurrent duplicate requests cleanly via ON CONFLICT DO NOTHING + FOR UPDATE.
+func claimIdempotency[T any](ctx context.Context, tx pgx.Tx, scope string, actorID uuid.UUID, key string, reqHash []byte) (T, bool, error) {
 	var zero T
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO idempotency_keys (scope, actor_id, idempotency_key, request_hash, status, expires_at)
+		VALUES ($1, $2, $3, $4, 'IN_PROGRESS', NOW() + INTERVAL '24 hours')
+		ON CONFLICT (scope, actor_id, idempotency_key) DO NOTHING`,
+		scope, actorID, key, reqHash,
+	)
+	if err != nil {
+		return zero, false, fmt.Errorf("claim idempotency key: %w", err)
+	}
+	if tag.RowsAffected() == 1 {
+		return zero, false, nil
+	}
+
 	var existingHash []byte
 	var status string
 	var payload []byte
-	err := tx.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		SELECT request_hash, status, response_payload
 		FROM idempotency_keys
 		WHERE scope = $1 AND actor_id = $2 AND idempotency_key = $3
 		FOR UPDATE`, scope, actorID, key,
 	).Scan(&existingHash, &status, &payload)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return zero, false, nil
-	}
 	if err != nil {
 		return zero, false, fmt.Errorf("query idempotency key: %w", err)
 	}
@@ -886,18 +924,6 @@ func checkIdempotency[T any](ctx context.Context, tx pgx.Tx, scope string, actor
 		return cached, true, nil
 	}
 	return zero, false, domain.ErrConflict
-}
-
-func insertInProgressIdempotency(ctx context.Context, tx pgx.Tx, scope string, actorID uuid.UUID, key string, reqHash []byte) error {
-	_, err := tx.Exec(ctx, `
-		INSERT INTO idempotency_keys (scope, actor_id, idempotency_key, request_hash, status, expires_at)
-		VALUES ($1, $2, $3, $4, 'IN_PROGRESS', NOW() + INTERVAL '24 hours')`,
-		scope, actorID, key, reqHash,
-	)
-	if err != nil {
-		return fmt.Errorf("insert in-progress idempotency: %w", err)
-	}
-	return nil
 }
 
 func completeIdempotency(ctx context.Context, tx pgx.Tx, scope string, actorID uuid.UUID, key string, code int, payload any) error {

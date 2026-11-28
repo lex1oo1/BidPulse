@@ -362,3 +362,43 @@ func TestHTTPAuthEndpointRateLimit(t *testing.T) {
 		t.Fatalf("expected 429 from auth IP limiter on attempt 4, got %d", resp4.StatusCode)
 	}
 }
+
+func TestHTTPMetricsRemovedRequestIDSanitizedAndLimiterBounded(t *testing.T) {
+	srv, _, _, _ := newTestHTTPServer(t, 100, 200)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// Public router must not expose /metrics (served only on dedicated metricsServer)
+	resp, err := http.Get(ts.URL + "/metrics")
+	if err != nil {
+		t.Fatalf("GET /metrics: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for /metrics on public HTTP router, got %d", resp.StatusCode)
+	}
+
+	// Untrusted characters in X-Request-ID must be replaced with a generated UUID
+	req, err := http.NewRequest(http.MethodGet, ts.URL+"/healthz", nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("X-Request-ID", "bad id with spaces;drop")
+	hResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /healthz: %v", err)
+	}
+	_ = hResp.Body.Close()
+	gotID := hResp.Header.Get("X-Request-ID")
+	if gotID == "" || gotID == "bad id with spaces;drop" || strings.Contains(gotID, " ") {
+		t.Fatalf("expected sanitized UUID X-Request-ID, got %q", gotID)
+	}
+
+	// RateLimiter must evict entries beyond 10k cap rather than grow unbounded
+	rl := httptransport.NewRateLimiter(10, 10)
+	for i := 0; i < 10150; i++ {
+		if !rl.Allow(fmt.Sprintf("198.51.100.%d-%d", i/256, i%256)) {
+			t.Fatalf("unexpected rate limit denial for fresh key %d", i)
+		}
+	}
+}

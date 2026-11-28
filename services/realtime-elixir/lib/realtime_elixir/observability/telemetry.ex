@@ -39,8 +39,7 @@ defmodule RealtimeElixir.Observability.Telemetry do
       last_value("bidpulse.presence.viewers.total",
         event_name: [:bidpulse, :presence, :viewers],
         measurement: :count,
-        tags: [:auction_id],
-        description: "Tracked viewers per auction room"
+        description: "Tracked viewers across auction rooms"
       )
     ]
   end

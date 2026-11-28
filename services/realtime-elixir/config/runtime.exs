@@ -31,10 +31,14 @@ if config_env() == :prod do
       raw -> raw |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
     end
 
+  if allowed_origins == [] do
+    raise "ALLOWED_ORIGINS must be set to at least one origin in production"
+  end
+
   config :realtime_elixir, RealtimeElixirWeb.Endpoint,
     http: [ip: ip_tuple, port: http_port],
     server: true,
-    check_origin: if(allowed_origins == [], do: false, else: allowed_origins),
+    check_origin: allowed_origins,
     secret_key_base: secret_key_base
 
   grpc_auth_token =
@@ -80,7 +84,9 @@ if config_env() == :prod do
     redis_port: String.to_integer(System.get_env("REDIS_PORT") || "6379"),
     redis_password: redis_password,
     redis_ssl: redis_ssl,
-    redis_ca_file: System.get_env("REDIS_CA_FILE")
+    redis_ca_file: System.get_env("REDIS_CA_FILE"),
+    metrics_auth_token: System.get_env("METRICS_AUTH_TOKEN"),
+    enable_hsts: true
 
   log_level =
     case String.downcase(System.get_env("LOG_LEVEL") || "info") do

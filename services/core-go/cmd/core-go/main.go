@@ -142,7 +142,7 @@ func main() {
 			os.Exit(1)
 		}
 		defer func() { _ = redisClient.Close() }()
-		wsStore = security.NewRedisWSTicketStore(redisClient)
+		wsStore = security.NewRedisWSTicketStore(redisClient, cfg.SessionHashPepper)
 		publisher = service.NewRedisPublisher(redisClient)
 		redisPing = &redisPinger{client: redisClient}
 		logger.InfoContext(ctx, "connected to Redis", slog.String("addr", cfg.RedisAddr))
@@ -151,6 +151,9 @@ func main() {
 	}
 
 	authSvc := service.NewAuthService(userRepo, wsStore, cfg.SessionHashPepper, cfg.SessionTTL, cfg.WSTicketTTL)
+	if publisher != nil {
+		authSvc.SetSessionRevoker(publisher)
+	}
 	auctionSvc := service.NewAuctionService(auctionRepo, biddingEng, metrics)
 	walletSvc := service.NewWalletService(walletRepo)
 	notifSvc := service.NewNotificationService(notifRepo, cfg.WebhookEncryptionKey)
@@ -203,6 +206,7 @@ func main() {
 		BotFleetURL:         cfg.BotFleetURL,
 		BotFleetToken:       cfg.BotFleetToken,
 		AllowedOrigins:      cfg.AllowedOrigins,
+		TrustedProxyCIDRs:   cfg.TrustedProxyCIDRs,
 		InitialBalanceCents: cfg.InitialVirtualBalanceCents,
 		Logger:              logger,
 		Metrics:             metrics,
@@ -222,6 +226,9 @@ func main() {
 		Addr:              cfg.MetricsAddr,
 		Handler:           metricsMux,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	errCh := make(chan error, 3)

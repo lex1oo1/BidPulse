@@ -34,6 +34,8 @@ export interface AuthUser {
   csrf_token: string;
 }
 
+export type SessionUser = Omit<AuthUser, "csrf_token">;
+
 export interface AntiSnipeConfig {
   window_seconds: number;
   extend_seconds: number;

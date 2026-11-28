@@ -40,14 +40,28 @@ func (s *AuctionService) CreateAuction(ctx context.Context, input domain.CreateA
 	if err := domain.ValidateAuctionCondition(input.Condition); err != nil {
 		return domain.Auction{}, err
 	}
-	if len(input.Title) < 3 || len(input.Title) > 200 {
+	if utf8.RuneCountInString(input.Title) < 3 || utf8.RuneCountInString(input.Title) > 200 {
 		return domain.Auction{}, fmt.Errorf("%w: title must be 3-200 characters", domain.ErrInvalidInput)
 	}
 	if err := domain.ValidateCurrency(input.Currency); err != nil {
 		return domain.Auction{}, err
 	}
-	if input.StartingPriceCents <= 0 || input.MinIncrementCents <= 0 {
-		return domain.Auction{}, fmt.Errorf("%w: starting_price_cents and min_increment_cents must be positive", domain.ErrInvalidInput)
+	if err := domain.ValidateAmountCents(input.StartingPriceCents); err != nil {
+		return domain.Auction{}, fmt.Errorf("%w: invalid starting_price_cents", domain.ErrInvalidInput)
+	}
+	if err := domain.ValidateAmountCents(input.MinIncrementCents); err != nil {
+		return domain.Auction{}, fmt.Errorf("%w: invalid min_increment_cents", domain.ErrInvalidInput)
+	}
+	if _, err := domain.CheckedAddInt64(input.StartingPriceCents, input.MinIncrementCents); err != nil {
+		return domain.Auction{}, err
+	}
+	if input.ReservePriceCents != nil {
+		if err := domain.ValidateAmountCents(*input.ReservePriceCents); err != nil {
+			return domain.Auction{}, fmt.Errorf("%w: invalid reserve_price_cents", domain.ErrInvalidInput)
+		}
+		if *input.ReservePriceCents < input.StartingPriceCents {
+			return domain.Auction{}, fmt.Errorf("%w: reserve_price_cents must be >= starting_price_cents", domain.ErrInvalidInput)
+		}
 	}
 	if !input.EndsAt.After(input.StartsAt) {
 		return domain.Auction{}, fmt.Errorf("%w: ends_at must be after starts_at", domain.ErrInvalidInput)

@@ -35,7 +35,7 @@ check_pattern "services/core-go" "(services/(realtime-elixir|bot-fleet)|apps/web
 check_pattern "services/realtime-elixir" "(services/(core-go|bot-fleet)|apps/web|:ecto_sql|:postgrex|Postgrex)" "realtime-elixir breaches service or DB isolation"
 
 # 3. bot-fleet must not import core-go or connect directly to PostgreSQL/Redis/gRPC
-check_pattern "services/bot-fleet" "(services/(core-go|realtime-elixir)|apps/web|bidpulse/core-go|jackc/pgx|lib/pq|database/sql)" "bot-fleet breaches public-API-only isolation"
+check_pattern "services/bot-fleet" "(services/(core-go|realtime-elixir)|apps/web|bidpulse/core-go|jackc/pgx|lib/pq|database/sql|redis/go-redis|gomodule/redigo|google\.golang\.org/grpc|contracts/gen/go|bidpulse/contracts)" "bot-fleet breaches public-API-only isolation"
 
 # 4. apps/web must not import backend service internals or DB drivers
 check_pattern "apps/web" "(services/(core-go|realtime-elixir|bot-fleet)|jackc/pgx|postgrex|(^|[^a-zA-Z0-9_])pg(['\"/]|$))" "apps/web breaches frontend/BFF isolation"

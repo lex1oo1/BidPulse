@@ -31,16 +31,13 @@ func (s *Store) Create(ctx context.Context, input domain.CreateAuctionInput) (do
 				fmt.Sprintf("%d", input.StartingPriceCents),
 				fmt.Sprintf("%d", input.MinIncrementCents),
 			)
-			replayed, found, err := checkIdempotency[domain.Auction](ctx, tx, "create_auction", input.SellerID, input.IdempotencyKey, reqHash)
+			replayed, found, err := claimIdempotency[domain.Auction](ctx, tx, "create_auction", input.SellerID, input.IdempotencyKey, reqHash)
 			if err != nil {
 				return err
 			}
 			if found {
 				created = replayed
 				return nil
-			}
-			if err := insertInProgressIdempotency(ctx, tx, "create_auction", input.SellerID, input.IdempotencyKey, reqHash); err != nil {
-				return err
 			}
 		}
 

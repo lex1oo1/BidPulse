@@ -10,6 +10,7 @@ config :realtime_elixir,
   core_client: RealtimeElixir.FakeCoreClient,
   start_grpc_client: false,
   start_redis_subscriber: false,
-  start_boot_loader: false
+  start_boot_loader: false,
+  readyz_cache_ttl_ms: 0
 
 config :logger, level: :warning
