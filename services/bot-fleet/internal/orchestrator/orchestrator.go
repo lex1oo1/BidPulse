@@ -123,8 +123,8 @@ func New(cfg config.Config, logger *slog.Logger, metrics *observability.Metrics)
 		mac := hmac.New(sha256.New, []byte(cfg.BotFleetToken))
 		_, _ = mac.Write([]byte("bidpulse-demo-bot-secret-v1"))
 		copy(raw[:], mac.Sum(nil))
-	} else {
-		_, _ = rand.Read(raw[:])
+	} else if _, err := rand.Read(raw[:]); err != nil {
+		panic(fmt.Sprintf("crypto rand failure: %v", err))
 	}
 	return &Orchestrator{
 		cfg:       cfg,
@@ -133,6 +133,13 @@ func New(cfg config.Config, logger *slog.Logger, metrics *observability.Metrics)
 		botSecret: "BotPass-" + hex.EncodeToString(raw[:16]) + "!",
 		botTag:    hex.EncodeToString(raw[16:20]),
 	}
+}
+
+// BotPasswordFor derives a deterministic per-bot credential scoped to the bot's email.
+func (o *Orchestrator) BotPasswordFor(email string) string {
+	mac := hmac.New(sha256.New, []byte(o.botSecret))
+	_, _ = mac.Write([]byte("bot-account-v1:" + email))
+	return "BotPass-" + hex.EncodeToString(mac.Sum(nil)[:16]) + "!"
 }
 
 func (o *Orchestrator) Start(parentCtx context.Context, req StartConfig) (Status, error) {
@@ -241,10 +248,11 @@ func (o *Orchestrator) ensureBotAccount(ctx context.Context, rest *client.RESTCl
 	}
 	var lastErr error
 	for _, email := range candidates {
-		if authResp, err := rest.Register(ctx, email, displayName, o.botSecret); err == nil {
+		pw := o.BotPasswordFor(email)
+		if authResp, err := rest.Register(ctx, email, displayName, pw); err == nil {
 			return authResp, nil
 		}
-		authResp, err := rest.Login(ctx, email, o.botSecret)
+		authResp, err := rest.Login(ctx, email, pw)
 		if err == nil {
 			return authResp, nil
 		}

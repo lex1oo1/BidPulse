@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -59,12 +60,24 @@ func Load(logger *slog.Logger) (Config, error) {
 		if logger != nil {
 			logger.Warn("BOT_FLEET_TOKEN unset; generated ephemeral control token", slog.String("app_env", appEnv))
 		}
+	} else if appEnv == "production" && len(token) < 32 {
+		return Config{}, fmt.Errorf("BOT_FLEET_TOKEN must be at least 32 characters in production")
 	}
 
 	adminEmail := strings.TrimSpace(os.Getenv("DEMO_ADMIN_EMAIL"))
 	adminPw := os.Getenv("DEMO_ADMIN_PASSWORD")
 	if appEnv == "production" && (adminEmail == "" || adminPw == "") {
 		return Config{}, fmt.Errorf("DEMO_ADMIN_EMAIL and DEMO_ADMIN_PASSWORD are required in production")
+	}
+
+	coreAPIURL := strings.TrimRight(getEnv("CORE_API_URL", "http://127.0.0.1:8080"), "/")
+	if err := validateEndpointURL(coreAPIURL, appEnv, []string{"http", "https"}, []string{"https"}, "CORE_API_URL"); err != nil {
+		return Config{}, err
+	}
+
+	realtimeWSURL := getEnv("REALTIME_WS_URL", "ws://127.0.0.1:4000/socket/websocket")
+	if err := validateEndpointURL(realtimeWSURL, appEnv, []string{"ws", "wss"}, []string{"wss"}, "REALTIME_WS_URL"); err != nil {
+		return Config{}, err
 	}
 
 	shutdownTimeout, err := time.ParseDuration(getEnv("SHUTDOWN_TIMEOUT", "10s"))
@@ -76,8 +89,8 @@ func Load(logger *slog.Logger) (Config, error) {
 		AppEnv:            appEnv,
 		LogLevel:          logLevel,
 		LogFormat:         logFormat,
-		CoreAPIURL:        strings.TrimRight(getEnv("CORE_API_URL", "http://127.0.0.1:8080"), "/"),
-		RealtimeWSURL:     getEnv("REALTIME_WS_URL", "ws://127.0.0.1:4000/socket/websocket"),
+		CoreAPIURL:        coreAPIURL,
+		RealtimeWSURL:     realtimeWSURL,
 		ControlAddr:       getEnv("CONTROL_ADDR", "127.0.0.1:8090"),
 		MetricsAddr:       getEnv("METRICS_ADDR", "127.0.0.1:9102"),
 		BotFleetToken:     token,
@@ -85,6 +98,23 @@ func Load(logger *slog.Logger) (Config, error) {
 		DemoAdminPassword: adminPw,
 		ShutdownTimeout:   shutdownTimeout,
 	}, nil
+}
+
+func validateEndpointURL(raw, appEnv string, nonProdSchemes, prodSchemes []string, name string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return fmt.Errorf("invalid %s URL", name)
+	}
+	allowed := nonProdSchemes
+	if appEnv == "production" {
+		allowed = prodSchemes
+	}
+	for _, s := range allowed {
+		if strings.EqualFold(parsed.Scheme, s) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s must use %s in %s", name, strings.Join(allowed, "/"), appEnv)
 }
 
 func getEnv(key, fallback string) string {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 )
@@ -63,6 +64,9 @@ func NewRESTClient(baseURL string) *RESTClient {
 		baseURL: baseURL,
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		},
 	}
 }
@@ -124,7 +128,7 @@ func (c *RESTClient) CreateAuction(ctx context.Context, req CreateAuctionRequest
 }
 
 func (c *RESTClient) FundWalletAdmin(ctx context.Context, userID string, amountCents int64, idempotencyKey string) error {
-	return c.doJSON(ctx, http.MethodPost, "/api/v1/admin/wallets/"+userID+"/deposit", map[string]int64{
+	return c.doJSON(ctx, http.MethodPost, "/api/v1/admin/wallets/"+url.PathEscape(userID)+"/deposit", map[string]int64{
 		"amount_cents": amountCents,
 	}, idempotencyKey, nil)
 }

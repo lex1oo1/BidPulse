@@ -234,3 +234,35 @@ func TestControlServerStartDemoPersistsAfterHTTPResponse(t *testing.T) {
 		t.Fatalf("expected clean stop via HTTP, status=%d body=%+v", stopResp.StatusCode, stopped)
 	}
 }
+
+func TestControlServerMetricsRemovedSecurityHeadersAndPerBotPassword(t *testing.T) {
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	metrics := observability.NewMetrics()
+	orch := orchestrator.New(config.Config{AppEnv: "test", BotFleetToken: strings.Repeat("a", 32)}, logger, metrics)
+	ctrl := server.NewControlServer(orch, "secret-control-token", metrics)
+
+	ts := httptest.NewServer(ctrl.Handler())
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + "/metrics")
+	if err != nil {
+		t.Fatalf("GET /metrics: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for /metrics on control server, got %d", resp.StatusCode)
+	}
+
+	hz, err := http.Get(ts.URL + "/healthz")
+	if err != nil {
+		t.Fatalf("GET /healthz: %v", err)
+	}
+	_ = hz.Body.Close()
+	if hz.Header.Get("X-Content-Type-Options") != "nosniff" || hz.Header.Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("expected security headers on control server responses")
+	}
+
+	if orch.BotPasswordFor("demo-bot-1@bidpulse.local") == orch.BotPasswordFor("demo-bot-2@bidpulse.local") {
+		t.Fatal("expected distinct derived passwords per bot email")
+	}
+}

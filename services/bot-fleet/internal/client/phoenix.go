@@ -84,6 +84,12 @@ func (p *PhoenixClient) Connect(ctx context.Context) error {
 		return fmt.Errorf("dial websocket: %w", err)
 	}
 
+	conn.SetReadLimit(1 << 20)
+	_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+	})
+
 	p.connMu.Lock()
 	p.conn = conn
 	p.connMu.Unlock()
@@ -211,6 +217,7 @@ func (p *PhoenixClient) readLoop(ctx context.Context, conn *websocket.Conn) {
 		if err != nil {
 			return
 		}
+		_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 
 		var frame []json.RawMessage
 		if err := json.Unmarshal(msg, &frame); err != nil || len(frame) < 5 {
