@@ -11,6 +11,8 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - bidpulse_pgdata:/var/lib/postgresql/data
+    networks:
+      - db_net
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -24,26 +26,41 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-bidpulse_owner}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@postgres:5432/${POSTGRES_DB:-bidpulse}?sslmode=disable
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-bidpulse_owner}
+      PGDATABASE: ${POSTGRES_DB:-bidpulse}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      PGSSLMODE: ${PGSSLMODE:-disable}
       BIDPULSE_APP_DB_PASSWORD: ${BIDPULSE_APP_DB_PASSWORD:?BIDPULSE_APP_DB_PASSWORD must be set in .env}
       MIGRATIONS_DIR: /migrations
     volumes:
       - ./infra/migrations:/migrations:ro
       - ./infra/scripts/run-migrations.sh:/run-migrations.sh:ro
     entrypoint: ["/bin/sh", "/run-migrations.sh"]
+    networks:
+      - db_net
     restart: "no"
 
   redis:
     image: redis:7-alpine
     container_name: bidpulse-redis
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
+    entrypoint:
+      - "/bin/sh"
+      - "-ec"
+      - "umask 077 && printf 'appendonly yes\\nrequirepass %s\\n' \"$REDIS_PASSWORD\" > /tmp/redis.conf && exec redis-server /tmp/redis.conf"
     ports:
       - "127.0.0.1:6379:6379"
     volumes:
       - bidpulse_redisdata:/data
+    networks:
+      - rpc_net
     healthcheck:
-      test: ["CMD-SHELL", "REDISCLI_AUTH=${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env} redis-cli ping | grep -q PONG"]
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -55,6 +72,8 @@ services:
     ports:
       - "127.0.0.1:1025:1025"
       - "127.0.0.1:8025:8025"
+    networks:
+      - db_net
     healthcheck:
       test: ["CMD", "/mailpit", "readyz"]
       interval: 10s
@@ -77,9 +96,11 @@ services:
       HTTP_ADDR: 0.0.0.0:8080
       GRPC_ADDR: 0.0.0.0:9090
       METRICS_ADDR: 0.0.0.0:9100
-      DATABASE_URL: postgres://bidpulse_app:${BIDPULSE_APP_DB_PASSWORD:?BIDPULSE_APP_DB_PASSWORD must be set in .env}@postgres:5432/${POSTGRES_DB:-bidpulse}?sslmode=disable
+      DATABASE_URL: postgres://bidpulse_app:${BIDPULSE_APP_DB_PASSWORD:?BIDPULSE_APP_DB_PASSWORD must be set in .env}@postgres:5432/${POSTGRES_DB:-bidpulse}?sslmode=${PGSSLMODE:-disable}
       REDIS_ADDR: redis:6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
+      REDIS_TLS_ENABLED: ${REDIS_TLS_ENABLED:-false}
+      GRPC_AUTH_TOKEN: ${GRPC_AUTH_TOKEN:?GRPC_AUTH_TOKEN must be set in .env}
       SMTP_HOST: mailpit
       SMTP_PORT: "1025"
       SMTP_FROM: noreply@bidpulse.local
@@ -91,8 +112,12 @@ services:
       INITIAL_VIRTUAL_BALANCE_CENTS: ${INITIAL_VIRTUAL_BALANCE_CENTS:-1000000}
     ports:
       - "127.0.0.1:8080:8080"
-      - "127.0.0.1:50051:9090"
       - "127.0.0.1:9100:9100"
+    networks:
+      - edge_net
+      - rpc_net
+      - db_net
+      - obs_net
     healthcheck:
       test: ["CMD", "/app/core-go", "-healthcheck", "http://127.0.0.1:8080/readyz"]
       interval: 10s
@@ -114,13 +139,20 @@ services:
       HTTP_HOST: 0.0.0.0
       HTTP_PORT: "4000"
       CORE_GRPC_ADDR: core-go:9090
+      GRPC_AUTH_TOKEN: ${GRPC_AUTH_TOKEN:?GRPC_AUTH_TOKEN must be set in .env}
+      CORE_GRPC_TLS: ${CORE_GRPC_TLS:-false}
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
+      REDIS_SSL: ${REDIS_SSL:-false}
       ALLOWED_ORIGINS: http://127.0.0.1:3000,http://localhost:3000
       SECRET_KEY_BASE: ${SECRET_KEY_BASE:?SECRET_KEY_BASE must be set in .env}
     ports:
       - "127.0.0.1:4000:4000"
+    networks:
+      - edge_net
+      - rpc_net
+      - obs_net
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/readyz"]
       interval: 10s
@@ -150,6 +182,9 @@ services:
     ports:
       - "127.0.0.1:8090:8090"
       - "127.0.0.1:9102:9102"
+    networks:
+      - edge_net
+      - obs_net
     healthcheck:
       test: ["CMD", "/app/bot-fleet", "-healthcheck", "http://127.0.0.1:8090/healthz"]
       interval: 10s
@@ -174,6 +209,8 @@ services:
       NEXT_PUBLIC_REALTIME_WS_URL: ws://127.0.0.1:4000/socket/websocket
     ports:
       - "127.0.0.1:3000:3000"
+    networks:
+      - edge_net
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
       interval: 10s
@@ -192,6 +229,21 @@ services:
     volumes:
       - ./infra/prometheus/prometheus.docker.yml:/etc/prometheus/prometheus.yml:ro
       - bidpulse_promdata:/prometheus
+    networks:
+      - obs_net
+
+networks:
+  edge_net:
+    driver: bridge
+  rpc_net:
+    driver: bridge
+    internal: true
+  db_net:
+    driver: bridge
+    internal: true
+  obs_net:
+    driver: bridge
+    internal: true
 
 volumes:
   bidpulse_pgdata:
