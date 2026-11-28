@@ -1,8 +1,24 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     container_name: bidpulse-postgres
     restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    cap_add:
+      - "CHOWN"
+      - "DAC_OVERRIDE"
+      - "FOWNER"
+      - "SETGID"
+      - "SETUID"
+    read_only: true
+    pids_limit: 512
+    mem_limit: 512m
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-bidpulse}
       POSTGRES_USER: ${POSTGRES_USER:-bidpulse_owner}
@@ -20,11 +36,20 @@ services:
       retries: 10
 
   migrate:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     container_name: bidpulse-migrate
     depends_on:
       postgres:
         condition: service_healthy
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 128
+    mem_limit: 256m
+    tmpfs:
+      - /tmp
     environment:
       PGHOST: postgres
       PGPORT: "5432"
@@ -43,9 +68,18 @@ services:
     restart: "no"
 
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: bidpulse-redis
     restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 256
+    mem_limit: 256m
+    tmpfs:
+      - /tmp
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
       REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
@@ -66,9 +100,18 @@ services:
       retries: 10
 
   mailpit:
-    image: axllent/mailpit:v1.20
+    image: axllent/mailpit:v1.20@sha256:7eef0f38dbc85e4e264f2edf5d70fbb694826791e05cb2cae4fc9e3282f968f5
     container_name: bidpulse-mailpit
     restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 128
+    mem_limit: 128m
+    tmpfs:
+      - /tmp
     ports:
       - "127.0.0.1:1025:1025"
       - "127.0.0.1:8025:8025"
@@ -91,12 +134,26 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 256
+    mem_limit: 512m
+    tmpfs:
+      - /tmp
     environment:
       APP_ENV: ${APP_ENV:-development}
       HTTP_ADDR: 0.0.0.0:8080
       GRPC_ADDR: 0.0.0.0:9090
       METRICS_ADDR: 0.0.0.0:9100
-      DATABASE_URL: postgres://bidpulse_app:${BIDPULSE_APP_DB_PASSWORD:?BIDPULSE_APP_DB_PASSWORD must be set in .env}@postgres:5432/${POSTGRES_DB:-bidpulse}?sslmode=${PGSSLMODE:-disable}
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: bidpulse_app
+      PGDATABASE: ${POSTGRES_DB:-bidpulse}
+      PGPASSWORD: ${BIDPULSE_APP_DB_PASSWORD:?BIDPULSE_APP_DB_PASSWORD must be set in .env}
+      PGSSLMODE: ${PGSSLMODE:-disable}
       REDIS_ADDR: redis:6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
       REDIS_TLS_ENABLED: ${REDIS_TLS_ENABLED:-false}
@@ -135,9 +192,19 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 512
+    mem_limit: 512m
+    tmpfs:
+      - /tmp
     environment:
       HTTP_HOST: 0.0.0.0
       HTTP_PORT: "4000"
+      RELEASE_TMP: /tmp
       CORE_GRPC_ADDR: core-go:9090
       GRPC_AUTH_TOKEN: ${GRPC_AUTH_TOKEN:?GRPC_AUTH_TOKEN must be set in .env}
       CORE_GRPC_TLS: ${CORE_GRPC_TLS:-false}
@@ -170,6 +237,15 @@ services:
         condition: service_healthy
       realtime-elixir:
         condition: service_healthy
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 256
+    mem_limit: 256m
+    tmpfs:
+      - /tmp
     environment:
       APP_ENV: ${APP_ENV:-development}
       CORE_API_URL: http://core-go:8080
@@ -204,6 +280,16 @@ services:
         condition: service_healthy
       realtime-elixir:
         condition: service_healthy
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 256
+    mem_limit: 512m
+    tmpfs:
+      - /tmp
+      - /app/.next/cache
     environment:
       CORE_API_URL: http://core-go:8080
       NEXT_PUBLIC_REALTIME_WS_URL: ws://127.0.0.1:4000/socket/websocket
@@ -218,9 +304,18 @@ services:
       retries: 5
 
   prometheus:
-    image: prom/prometheus:v2.54.1
+    image: prom/prometheus:v2.54.1@sha256:f6639335d34a77d9d9db382b92eeb7fc00934be8eae81dbc03b31cfe90411a94
     container_name: bidpulse-prometheus
     restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 256
+    mem_limit: 512m
+    tmpfs:
+      - /tmp
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.path=/prometheus"
