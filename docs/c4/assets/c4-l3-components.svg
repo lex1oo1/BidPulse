@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 820" width="1200" height="820" role="img" aria-labelledby="title desc">
+  <title id="title">BidPulse C4 Level 3 — Component Architecture</title>
+  <desc id="desc">Internal components inside core-go, realtime-elixir, apps/web, and bot-fleet showing strict boundary decoupling.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8" />
+    </marker>
+    <marker id="arrow-cyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+    </marker>
+  </defs>
+
+  <rect width="1200" height="820" rx="12" fill="#0f172a" />
+  <text x="34" y="40" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="22" font-weight="700">C4 Level 3 — Component Architecture (Clean Modules &amp; OTP Supervision)</text>
+  <text x="34" y="62" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13">Zero Cross-Service Internal Imports: All Wire Boundaries Governed by contracts/ (Protobuf v1, OpenAPI v1, WS JSON Schema v1)</text>
+
+  <!-- Panel 1: apps/web -->
+  <rect x="30" y="88" width="555" height="330" rx="12" fill="#0b192e" stroke="#38bdf8" stroke-width="2" />
+  <text x="50" y="114" fill="#38bdf8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="700">Container: apps/web (Next.js 15 UI + BFF)</text>
+
+  <rect x="50" y="132" width="245" height="72" rx="8" fill="#1e293b" stroke="#0284c7" stroke-width="1.5" />
+  <text x="172" y="154" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">Security Middleware</text>
+  <text x="172" y="172" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">middleware.ts • CSPRNG nonce,</text>
+  <text x="172" y="187" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">strict CSP, form-action, prod HSTS</text>
+
+  <rect x="320" y="132" width="245" height="72" rx="8" fill="#1e293b" stroke="#0284c7" stroke-width="1.5" />
+  <text x="442" y="154" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">Server-Side Auth Guards</text>
+  <text x="442" y="172" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">server-auth.ts • SSR /admin &amp; /wallet</text>
+  <text x="442" y="187" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">verifies session &amp; role before render</text>
+
+  <rect x="50" y="224" width="245" height="76" rx="8" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5" />
+  <text x="172" y="246" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">UI Contexts &amp; Views</text>
+  <text x="172" y="264" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">AuthContext (SessionUser, no CSRF leak),</text>
+  <text x="172" y="279" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">NotificationContext, AuctionRoom, WalletView</text>
+
+  <rect x="320" y="224" width="245" height="76" rx="8" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5" />
+  <text x="442" y="246" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">Same-Origin BFF Proxy</text>
+  <text x="442" y="264" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">/api/bff/[...path] + bff.ts</text>
+  <text x="442" y="279" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">Regex paths, 1MiB/5MiB caps, 15s timeout</text>
+
+  <rect x="50" y="320" width="515" height="76" rx="8" fill="#1e293b" stroke="#64748b" stroke-width="1.5" />
+  <text x="307" y="344" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">Browser Network Clients: api-client.ts &amp; phoenix-socket.ts</text>
+  <text x="307" y="364" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">In-memory X-CSRF-Token on mutations • Zero localStorage tokens • Subprotocol bidpulse-ticket.&lt;t&gt;</text>
+
+  <!-- Panel 2: services/realtime-elixir -->
+  <rect x="615" y="88" width="555" height="330" rx="12" fill="#16142b" stroke="#a78bfa" stroke-width="2" />
+  <text x="635" y="114" fill="#c4b5fd" font-family="ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="700">Container: services/realtime-elixir (Phoenix + OTP)</text>
+
+  <rect x="635" y="132" width="245" height="76" rx="8" fill="#1e293b" stroke="#8b5cf6" stroke-width="1.5" />
+  <text x="757" y="154" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">WebSocket Gateway &amp; Plug</text>
+  <text x="757" y="172" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">AuthWebSocketPlug + UserSocket + Channels</text>
+  <text x="757" y="187" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">Origin normalizer + fail-closed RateLimiter</text>
+
+  <rect x="905" y="132" width="245" height="76" rx="8" fill="#1e293b" stroke="#8b5cf6" stroke-width="1.5" />
+  <text x="1027" y="154" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">Health &amp; Observability</text>
+  <text x="1027" y="172" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">Cached /readyz (ETS) • Bearer /metrics</text>
+  <text x="1027" y="187" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">JsonFormatter (report scrub, UTF-8 cut)</text>
+
+  <rect x="635" y="226" width="245" height="78" rx="8" fill="#1e293b" stroke="#a78bfa" stroke-width="1.5" />
+  <text x="757" y="248" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">AuctionSupervisor &amp; Servers</text>
+  <text x="757" y="266" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">DynamicSupervisor (max_children cap)</text>
+  <text x="757" y="281" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">AuctionServer (:transient), T-60s / T-0 timers</text>
+
+  <rect x="905" y="226" width="245" height="78" rx="8" fill="#1e293b" stroke="#a78bfa" stroke-width="1.5" />
+  <text x="1027" y="248" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">PubSub &amp; CoreClient gRPC</text>
+  <text x="1027" y="266" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">RedisSubscriber (UUID check + disconnect)</text>
+  <text x="1027" y="281" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">GRPCConnection + BootLoader recovery</text>
+
+  <rect x="635" y="322" width="515" height="74" rx="8" fill="#1e293b" stroke="#64748b" stroke-width="1.5" />
+  <text x="892" y="346" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">OTP Channels &amp; Phoenix Presence</text>
+  <text x="892" y="366" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">auction:&lt;uuid&gt; • lobby:auctions • user:&lt;id&gt; (owner check) • MaxAmountCents &lt;= 10^12 guard</text>
+
+  <!-- Panel 3: services/core-go -->
+  <rect x="30" y="446" width="760" height="342" rx="12" fill="#0d231d" stroke="#10b981" stroke-width="2" />
+  <text x="50" y="472" fill="#34d399" font-family="ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="700">Container: services/core-go (Clean Architecture Transactional Core)</text>
+
+  <rect x="50" y="490" width="225" height="82" rx="8" fill="#1e293b" stroke="#10b981" stroke-width="1.5" />
+  <text x="162" y="512" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">HTTP Transport</text>
+  <text x="162" y="530" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">TrustedProxy XFF • Bounded Limiter</text>
+  <text x="162" y="545" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">r.Pattern metrics • Separate :9100</text>
+  <text x="162" y="560" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">Regex Request-ID • RBAC &amp; CSRF</text>
+
+  <rect x="295" y="490" width="225" height="82" rx="8" fill="#1e293b" stroke="#10b981" stroke-width="1.5" />
+  <text x="407" y="512" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">gRPC AuctionService</text>
+  <text x="407" y="530" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">mTLS + Constant-Time Bearer</text>
+  <text x="407" y="545" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">PlaceBid, SettleAuction, GetState,</text>
+  <text x="407" y="560" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">NotifyEndingSoon, VerifySession</text>
+
+  <rect x="540" y="490" width="230" height="82" rx="8" fill="#1e293b" stroke="#f59e0b" stroke-width="1.5" />
+  <text x="655" y="512" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">Security Package</text>
+  <text x="655" y="530" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">Argon2id sem + cost bounds</text>
+  <text x="655" y="545" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">HMAC WS Ticket keys (GETDEL)</text>
+  <text x="655" y="560" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">AES-256-GCM Webhook Secrets</text>
+
+  <rect x="50" y="592" width="350" height="84" rx="8" fill="#1e293b" stroke="#10b981" stroke-width="1.5" />
+  <text x="225" y="615" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">Application &amp; Domain Layer</text>
+  <text x="225" y="635" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">AuthService (revoker, timing-safe login) • AuctionService • WalletService</text>
+  <text x="225" y="652" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">CheckedAddInt64, ValidateAmountCents, EvaluateAntiSniping</text>
+
+  <rect x="420" y="592" width="350" height="84" rx="8" fill="#1e293b" stroke="#f59e0b" stroke-width="1.5" />
+  <text x="595" y="615" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">OutboxRelay (Decoupled Workers)</text>
+  <text x="595" y="635" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">PubSub loop: LISTEN outbox_wakeup -&gt; Redis PubSub</text>
+  <text x="595" y="652" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">4-worker delivery pool: Context SMTP + SSRF-Pinned Webhooks</text>
+
+  <rect x="50" y="694" width="720" height="74" rx="8" fill="#172554" stroke="#818cf8" stroke-width="1.5" />
+  <text x="410" y="720" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">Repository Layer (postgres/ pgx/v5 &amp; memory/ Parity)</text>
+  <text x="410" y="742" text-anchor="middle" fill="#c7d2fe" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">claimIdempotency ON CONFLICT + FOR UPDATE • Ordered Wallet Locks • Reserve Settlement • 30s PROCESSING Leases</text>
+
+  <!-- Panel 4: services/bot-fleet -->
+  <rect x="815" y="446" width="355" height="342" rx="12" fill="#15231b" stroke="#34d399" stroke-width="2" />
+  <text x="835" y="472" fill="#6ee7b7" font-family="ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="700">Container: services/bot-fleet</text>
+
+  <rect x="835" y="494" width="315" height="62" rx="8" fill="#1e293b" stroke="#34d399" stroke-width="1.5" />
+  <text x="992" y="518" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">ControlServer &amp; Metrics :9102</text>
+  <text x="992" y="538" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">Constant-time Bearer • Security headers • Sanitized errors</text>
+
+  <rect x="835" y="574" width="315" height="62" rx="8" fill="#1e293b" stroke="#34d399" stroke-width="1.5" />
+  <text x="992" y="598" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">Orchestrator &amp; Strategies</text>
+  <text x="992" y="618" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">Per-bot HMAC passwords • Aggressive/Sniper/Conservative</text>
+
+  <rect x="835" y="654" width="315" height="114" rx="8" fill="#1e293b" stroke="#64748b" stroke-width="1.5" />
+  <text x="992" y="680" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">External Clients (Public API Parity)</text>
+  <text x="992" y="702" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">RESTClient (no redirect, PathEscape, TLS in prod)</text>
+  <text x="992" y="722" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">PhoenixClient (1 MiB SetReadLimit, 60s pong deadline)</text>
+  <text x="992" y="742" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">Subprotocol ticket handshake; scrubbed URL logs</text>
+</svg>

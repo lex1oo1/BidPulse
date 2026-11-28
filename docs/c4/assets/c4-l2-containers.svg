@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" width="1200" height="760" role="img" aria-labelledby="title desc">
+  <title id="title">BidPulse C4 Level 2 — Container Architecture</title>
+  <desc id="desc">Runtime containers, trust-zone network isolation (edge_net, rpc_net, db_net, obs_net), and inter-service protocols.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8" />
+    </marker>
+    <marker id="arrow-cyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+    </marker>
+    <marker id="arrow-emerald" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981" />
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" />
+    </marker>
+  </defs>
+
+  <rect width="1200" height="760" rx="12" fill="#0f172a" />
+  <text x="34" y="40" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="22" font-weight="700">C4 Level 2 — Container View &amp; Segmented Network Boundaries</text>
+  <text x="34" y="62" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13">Strict Polyglot Isolation: Go Core Owns Postgres; Elixir Holds OTP Live State; Web BFF &amp; Bot Fleet Use Public/Control APIs Only</text>
+
+  <!-- Browser External -->
+  <rect x="40" y="92" width="230" height="72" rx="10" fill="#1e3a5f" stroke="#38bdf8" stroke-width="2" />
+  <text x="155" y="122" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700">Browser SPA / SSR Client</text>
+  <text x="155" y="144" text-anchor="middle" fill="#bae6fd" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">__Host- Cookie + In-Memory CSRF</text>
+
+  <!-- edge_net boundary -->
+  <rect x="30" y="196" width="1140" height="170" rx="12" fill="#0b192e" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="6,4" />
+  <text x="48" y="218" fill="#38bdf8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700">ZONE: edge_net (Host Bindings Strictly 127.0.0.1)</text>
+
+  <rect x="55" y="234" width="290" height="114" rx="10" fill="#1e293b" stroke="#38bdf8" stroke-width="2" />
+  <text x="200" y="260" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700">apps/web (UI + BFF)</text>
+  <text x="200" y="279" text-anchor="middle" fill="#7dd3fc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">[Next.js 15 / React 19 • :3000]</text>
+  <text x="200" y="302" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">CSP Nonce Middleware + SSR Auth Guards</text>
+  <text x="200" y="319" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Allow-listed BFF Proxy (1 MiB/5 MiB, 15s)</text>
+
+  <rect x="445" y="234" width="310" height="114" rx="10" fill="#1e293b" stroke="#a78bfa" stroke-width="2" />
+  <text x="600" y="260" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700">services/realtime-elixir</text>
+  <text x="600" y="279" text-anchor="middle" fill="#ddd6fe" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">[Elixir 1.18 / OTP 27 / Phoenix • :4000]</text>
+  <text x="600" y="302" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Bandit WebSockets + Presence + BootLoader</text>
+  <text x="600" y="319" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">AuctionServer Timers + Sliding ETS Limiter</text>
+
+  <rect x="850" y="234" width="295" height="114" rx="10" fill="#1e293b" stroke="#10b981" stroke-width="2" />
+  <text x="997" y="260" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700">services/bot-fleet</text>
+  <text x="997" y="279" text-anchor="middle" fill="#6ee7b7" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">[Go 1.24 • Control :8090 / Metrics :9102]</text>
+  <text x="997" y="302" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Demo Orchestrator + Per-Bot HMAC Secrets</text>
+  <text x="997" y="319" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">TLS/WSS Prod Config + WS Read Limits</text>
+
+  <!-- rpc_net + core-go -->
+  <rect x="30" y="388" width="735" height="162" rx="12" fill="#0d231d" stroke="#10b981" stroke-width="1.5" stroke-dasharray="6,4" />
+  <text x="48" y="410" fill="#34d399" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700">ZONE: rpc_net (internal: true — Zero Host Exposure)</text>
+
+  <rect x="55" y="426" width="350" height="108" rx="10" fill="#1e293b" stroke="#10b981" stroke-width="2.5" />
+  <text x="230" y="452" text-anchor="middle" fill="#ffffff" font-family="ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="700">services/core-go</text>
+  <text x="230" y="472" text-anchor="middle" fill="#6ee7b7" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">[Go 1.26 • REST :8080 / gRPC :9090 / Metrics :9100]</text>
+  <text x="230" y="494" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Auth/Argon2id Sem, Bidding ACID Tx, Checked int64,</text>
+  <text x="230" y="511" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Transactional Outbox Relay + SSRF-Pinned Webhooks</text>
+
+  <rect x="465" y="426" width="275" height="108" rx="10" fill="#172554" stroke="#f59e0b" stroke-width="2" />
+  <text x="602" y="454" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700">Redis 7</text>
+  <text x="602" y="474" text-anchor="middle" fill="#fcd34d" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">[PubSub + Single-Use Tickets • :6379]</text>
+  <text x="602" y="497" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">HMAC-Hashed WS Tickets (GETDEL)</text>
+  <text x="602" y="514" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">PubSub: auction:*, lobby, user:* + requirepass</text>
+
+  <!-- db_net & obs_net -->
+  <rect x="30" y="572" width="735" height="156" rx="12" fill="#1e1b2e" stroke="#a78bfa" stroke-width="1.5" stroke-dasharray="6,4" />
+  <text x="48" y="594" fill="#c4b5fd" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700">ZONE: db_net (internal: true — core-go &amp; migrate Only)</text>
+
+  <rect x="55" y="610" width="275" height="102" rx="10" fill="#172554" stroke="#818cf8" stroke-width="2" />
+  <text x="192" y="636" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700">PostgreSQL 16</text>
+  <text x="192" y="655" text-anchor="middle" fill="#c7d2fe" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">[Primary ACID Store • :5432]</text>
+  <text x="192" y="677" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Least-privilege role bidpulse_app</text>
+  <text x="192" y="694" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Append-only triggers + ledger CHECKs</text>
+
+  <rect x="355" y="610" width="185" height="102" rx="10" fill="#1e293b" stroke="#64748b" stroke-width="1.8" />
+  <text x="447" y="640" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700">migrate (Init Job)</text>
+  <text x="447" y="660" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">000001..000009 SQL</text>
+  <text x="447" y="678" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">Safe psql :\getenv + regex check</text>
+
+  <rect x="560" y="610" width="185" height="102" rx="10" fill="#1e293b" stroke="#64748b" stroke-width="1.8" />
+  <text x="652" y="640" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700">Mailpit / SMTP</text>
+  <text x="652" y="660" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">SMTP :1025 / UI :8025</text>
+  <text x="652" y="678" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">Async delivery worker pool</text>
+
+  <!-- obs_net -->
+  <rect x="790" y="388" width="380" height="340" rx="12" fill="#1f1722" stroke="#f472b6" stroke-width="1.5" stroke-dasharray="6,4" />
+  <text x="808" y="410" fill="#f472b6" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700">ZONE: obs_net &amp; External Egress</text>
+
+  <rect x="820" y="432" width="320" height="118" rx="10" fill="#1e293b" stroke="#f472b6" stroke-width="2" />
+  <text x="980" y="460" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700">Prometheus v2.54.1</text>
+  <text x="980" y="480" text-anchor="middle" fill="#fbcfe8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">[obs_net • 127.0.0.1:9090]</text>
+  <text x="980" y="502" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Scrapes core-go :9100, bot-fleet :9102,</text>
+  <text x="980" y="519" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">realtime-elixir :4000 (Bearer Auth)</text>
+
+  <rect x="820" y="582" width="320" height="118" rx="10" fill="#1e293b" stroke="#f59e0b" stroke-width="2" />
+  <text x="980" y="610" text-anchor="middle" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700">External Webhook Receivers</text>
+  <text x="980" y="630" text-anchor="middle" fill="#fcd34d" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">[Public HTTPS :443 Only]</text>
+  <text x="980" y="652" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">DNS pinned against SSRF + HMAC-SHA256</text>
+  <text x="980" y="669" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">AES-256-GCM encrypted stored secrets</text>
+
+  <!-- Connectors -->
+  <line x1="155" y1="164" x2="155" y2="232" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow-cyan)" />
+  <line x1="250" y1="164" x2="500" y2="232" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow-cyan)" />
+  <text x="405" y="186" text-anchor="middle" fill="#7dd3fc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">WSS Subprotocol bidpulse-ticket.&lt;t&gt;</text>
+
+  <line x1="200" y1="348" x2="200" y2="424" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow-cyan)" />
+  <text x="200" y="382" text-anchor="middle" fill="#7dd3fc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">Internal REST Proxy :8080</text>
+
+  <line x1="530" y1="348" x2="350" y2="424" stroke="#10b981" stroke-width="2" marker-end="url(#arrow-emerald)" />
+  <text x="485" y="382" text-anchor="middle" fill="#6ee7b7" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">gRPC mTLS + Bearer :9090</text>
+
+  <line x1="602" y1="424" x2="602" y2="350" stroke="#f59e0b" stroke-width="2" marker-end="url(#arrow-amber)" />
+  <line x1="405" y1="480" x2="463" y2="480" stroke="#f59e0b" stroke-width="2" marker-end="url(#arrow-amber)" />
+  <text x="434" y="472" text-anchor="middle" fill="#fcd34d" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">PubSub</text>
+
+  <line x1="192" y1="534" x2="192" y2="608" stroke="#818cf8" stroke-width="2" marker-end="url(#arrow)" />
+  <line x1="340" y1="534" x2="600" y2="608" stroke="#94a3b8" stroke-width="1.8" marker-end="url(#arrow)" />
+  <line x1="447" y1="608" x2="332" y2="645" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)" />
+
+  <line x1="405" y1="518" x2="818" y2="635" stroke="#f59e0b" stroke-width="1.8" marker-end="url(#arrow-amber)" />
+  <line x1="997" y1="348" x2="980" y2="430" stroke="#f472b6" stroke-width="1.5" stroke-dasharray="4,3" />
+</svg>
