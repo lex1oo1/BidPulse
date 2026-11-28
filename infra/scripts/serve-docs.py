@@ -138,13 +138,25 @@ pre code {
   background: transparent;
   font-size: 0.85rem;
 }
-.mermaid-caption {
+details.mermaid-source {
+  margin: 0.75rem 0 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--code-bg);
+  padding: 0.45rem 0.75rem;
+}
+details.mermaid-source summary {
+  cursor: pointer;
   font-size: 0.78rem;
   color: var(--accent);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  margin-bottom: 0.4rem;
+}
+details.mermaid-source pre {
+  margin: 0.65rem 0 0.25rem;
+  border: 0;
+  padding: 0.5rem 0;
 }
 table {
   width: 100%;
@@ -317,8 +329,14 @@ def render_markdown(md_text: str, current_web_dir: str) -> str:
                 code_lines.append(lines[i])
                 i += 1
             if lang == "mermaid":
-                out.append('<div class="mermaid-caption">Mermaid Source Specification</div>')
-            out.append(f"<pre><code>{html.escape(chr(10).join(code_lines))}</code></pre>")
+                out.append(
+                    '<details class="mermaid-source">'
+                    "<summary>Mermaid Source Specification (click to expand)</summary>"
+                    f"<pre><code>{html.escape(chr(10).join(code_lines))}</code></pre>"
+                    "</details>"
+                )
+            else:
+                out.append(f"<pre><code>{html.escape(chr(10).join(code_lines))}</code></pre>")
             i += 1
             continue
 
