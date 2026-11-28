@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 660" width="1200" height="660" role="img" aria-labelledby="title desc">
+  <title id="title">BidPulse UML State Machine Diagrams</title>
+  <desc id="desc">UML state machines for Auction Lifecycle with Reserve Settlement and Transactional Outbox / Delivery 30s Leases.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8" />
+    </marker>
+    <marker id="arrow-cyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" />
+    </marker>
+  </defs>
+
+  <rect width="1200" height="660" rx="12" fill="#0f172a" />
+  <text x="34" y="40" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="22" font-weight="700">UML State Machines — Auction Lifecycle &amp; Outbox/Delivery Lease</text>
+  <text x="34" y="62" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13">Authoritative PostgreSQL Status Transitions with Anti-Sniping, Reserve Enforcement, and Crash-Safe 30s Leases</text>
+
+  <!-- Left Panel: Auction Lifecycle -->
+  <rect x="28" y="88" width="562" height="544" rx="12" fill="#0b192e" stroke="#38bdf8" stroke-width="1.8" />
+  <text x="48" y="116" fill="#38bdf8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="700">2A. Auction Lifecycle &amp; Reserve Settlement</text>
+
+  <!-- Start dot -->
+  <circle cx="290" cy="146" r="10" fill="#f8fafc" />
+
+  <rect x="48" y="196" width="126" height="44" rx="14" fill="#1e293b" stroke="#64748b" stroke-width="1.8" />
+  <text x="111" y="223" text-anchor="middle" fill="#f8fafc" font-family="ui-monospace, monospace" font-size="12.5" font-weight="700">DRAFT</text>
+
+  <rect x="224" y="196" width="136" height="44" rx="14" fill="#1e293b" stroke="#38bdf8" stroke-width="1.8" />
+  <text x="292" y="223" text-anchor="middle" fill="#f8fafc" font-family="ui-monospace, monospace" font-size="12.5" font-weight="700">SCHEDULED</text>
+
+  <rect x="206" y="294" width="172" height="58" rx="14" fill="#065f46" stroke="#34d399" stroke-width="2" />
+  <text x="292" y="319" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, monospace" font-size="13" font-weight="700">ACTIVE</text>
+  <text x="292" y="339" text-anchor="middle" fill="#a7f3d0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">T-60s Trigger + Bidding</text>
+
+  <!-- Self loop on ACTIVE for Anti-Snipe -->
+  <path d="M 378 308 C 446 286, 446 356, 380 338" fill="none" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow-cyan)" />
+  <text x="486" y="318" text-anchor="middle" fill="#7dd3fc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">Valid bid in window:</text>
+  <text x="486" y="333" text-anchor="middle" fill="#7dd3fc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">ends_at += extend_sec</text>
+
+  <rect x="44" y="402" width="146" height="48" rx="14" fill="#1e293b" stroke="#f87171" stroke-width="1.8" />
+  <text x="117" y="431" text-anchor="middle" fill="#fecaca" font-family="ui-monospace, monospace" font-size="12.5" font-weight="700">CANCELLED</text>
+
+  <rect x="224" y="402" width="146" height="48" rx="14" fill="#1e293b" stroke="#f59e0b" stroke-width="2" />
+  <text x="297" y="431" text-anchor="middle" fill="#fcd34d" font-family="ui-monospace, monospace" font-size="12.5" font-weight="700">SETTLING</text>
+
+  <rect x="110" y="504" width="148" height="54" rx="14" fill="#1e293b" stroke="#10b981" stroke-width="2" />
+  <text x="184" y="527" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, monospace" font-size="12.5" font-weight="700">SETTLED</text>
+  <text x="184" y="544" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">Capture + Credit Seller</text>
+
+  <rect x="318" y="504" width="236" height="54" rx="14" fill="#1e293b" stroke="#a78bfa" stroke-width="2" />
+  <text x="436" y="527" text-anchor="middle" fill="#ddd6fe" font-family="ui-monospace, monospace" font-size="12.5" font-weight="700">NO_BIDS</text>
+  <text x="436" y="544" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">Zero bids OR reserve unmet (Escrow Release)</text>
+
+  <!-- Terminal bullseye -->
+  <circle cx="297" cy="596" r="11" fill="none" stroke="#f8fafc" stroke-width="2" />
+  <circle cx="297" cy="596" r="6" fill="#f8fafc" />
+
+  <!-- Transitions Left -->
+  <line x1="281" y1="150" x2="122" y2="194" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)" />
+  <line x1="290" y1="156" x2="290" y2="194" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)" />
+  <path d="M 300 148 Q 410 170 355 292" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)" />
+  <text x="458" y="218" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">starts_at &lt;= NOW()</text>
+
+  <line x1="292" y1="240" x2="292" y2="292" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#arrow-cyan)" />
+  <line x1="230" y1="352" x2="132" y2="400" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)" />
+  <text x="148" y="372" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">Admin Cancel</text>
+
+  <line x1="294" y1="352" x2="294" y2="400" stroke="#f59e0b" stroke-width="1.8" marker-end="url(#arrow-amber)" />
+  <text x="366" y="382" text-anchor="middle" fill="#fcd34d" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">T=0 (ends_at &lt;= NOW())</text>
+
+  <line x1="264" y1="450" x2="198" y2="502" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#arrow-cyan)" />
+  <text x="190" y="476" text-anchor="middle" fill="#a7f3d0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">Reserve met</text>
+
+  <line x1="334" y1="450" x2="412" y2="502" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)" />
+  <text x="430" y="476" text-anchor="middle" fill="#ddd6fe" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">0 bids / Reserve unmet</text>
+
+  <line x1="184" y1="558" x2="284" y2="594" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)" />
+  <line x1="436" y1="558" x2="310" y2="594" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)" />
+  <path d="M 85 450 Q 65 568 284 596" fill="none" stroke="#94a3b8" stroke-width="1.3" marker-end="url(#arrow)" />
+
+  <!-- Right Panel: Outbox & Delivery Leases -->
+  <rect x="610" y="88" width="562" height="544" rx="12" fill="#16142b" stroke="#f59e0b" stroke-width="1.8" />
+  <text x="630" y="116" fill="#fcd34d" font-family="ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="700">2B. OutboxEvent &amp; Delivery 30s Lease Machine</text>
+
+  <circle cx="891" cy="146" r="10" fill="#f8fafc" />
+
+  <rect x="786" y="190" width="210" height="48" rx="14" fill="#1e293b" stroke="#38bdf8" stroke-width="1.8" />
+  <text x="891" y="213" text-anchor="middle" fill="#f8fafc" font-family="ui-monospace, monospace" font-size="13" font-weight="700">PENDING</text>
+  <text x="891" y="229" text-anchor="middle" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">Written inside Bid / Settle TX</text>
+
+  <rect x="760" y="294" width="262" height="58" rx="14" fill="#78350f" stroke="#f59e0b" stroke-width="2" />
+  <text x="891" y="319" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, monospace" font-size="13" font-weight="700">PROCESSING</text>
+  <text x="891" y="339" text-anchor="middle" fill="#fde68a" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">locked_until = NOW() + 30s (SKIP LOCKED)</text>
+
+  <!-- Self loop for lease expiration -->
+  <path d="M 1022 308 C 1086 286, 1086 356, 1024 338" fill="none" stroke="#f59e0b" stroke-width="1.8" marker-end="url(#arrow-amber)" />
+  <text x="1116" y="318" text-anchor="middle" fill="#fcd34d" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">Crash recovery:</text>
+  <text x="1116" y="333" text-anchor="middle" fill="#fcd34d" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">locked_until &lt;= NOW()</text>
+
+  <rect x="646" y="418" width="218" height="54" rx="14" fill="#064e3b" stroke="#10b981" stroke-width="2" />
+  <text x="755" y="442" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, monospace" font-size="12.5" font-weight="700">PUBLISHED / DELIVERED</text>
+  <text x="755" y="459" text-anchor="middle" fill="#a7f3d0" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">Redis PubSub / SMTP / 2xx Webhook</text>
+
+  <rect x="920" y="418" width="216" height="54" rx="14" fill="#1e293b" stroke="#fb923c" stroke-width="1.8" />
+  <text x="1028" y="442" text-anchor="middle" fill="#fdba74" font-family="ui-monospace, monospace" font-size="12.5" font-weight="700">FAILED</text>
+  <text x="1028" y="459" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">Exponential backoff; locked_until=NULL</text>
+
+  <rect x="782" y="514" width="220" height="48" rx="14" fill="#450a0a" stroke="#f87171" stroke-width="2" />
+  <text x="892" y="537" text-anchor="middle" fill="#fecaca" font-family="ui-monospace, monospace" font-size="12.5" font-weight="700">DEAD_LETTER</text>
+  <text x="892" y="553" text-anchor="middle" fill="#fca5a5" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">attempt_count &gt;= max_attempts</text>
+
+  <circle cx="891" cy="596" r="11" fill="none" stroke="#f8fafc" stroke-width="2" />
+  <circle cx="891" cy="596" r="6" fill="#f8fafc" />
+
+  <!-- Transitions Right -->
+  <line x1="891" y1="156" x2="891" y2="188" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)" />
+  <line x1="891" y1="238" x2="891" y2="292" stroke="#f59e0b" stroke-width="1.8" marker-end="url(#arrow-amber)" />
+  <text x="955" y="270" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">Worker claims batch</text>
+
+  <path d="M 760 322 C 700 300, 700 220, 784 214" fill="none" stroke="#38bdf8" stroke-width="1.5" marker-end="url(#arrow-cyan)" />
+  <text x="682" y="268" text-anchor="middle" fill="#7dd3fc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">Outbox retry</text>
+
+  <line x1="846" y1="352" x2="770" y2="416" stroke="#10b981" stroke-width="1.8" marker-end="url(#arrow)" />
+  <line x1="940" y1="352" x2="1012" y2="416" stroke="#fb923c" stroke-width="1.6" marker-end="url(#arrow)" />
+
+  <path d="M 1136 445 C 1170 400, 1140 245, 998 214" fill="none" stroke="#fb923c" stroke-width="1.4" stroke-dasharray="4,3" marker-end="url(#arrow)" />
+  <text x="1116" y="248" text-anchor="middle" fill="#fdba74" font-family="ui-sans-serif, system-ui, sans-serif" font-size="9.5">next_attempt &lt;= NOW</text>
+
+  <line x1="1008" y1="472" x2="942" y2="512" stroke="#f87171" stroke-width="1.6" marker-end="url(#arrow)" />
+  <line x1="891" y1="352" x2="891" y2="512" stroke="#f87171" stroke-width="1.4" stroke-dasharray="4,3" marker-end="url(#arrow)" />
+
+  <line x1="755" y1="472" x2="878" y2="594" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)" />
+  <line x1="891" y1="562" x2="891" y2="583" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrow)" />
+</svg>
