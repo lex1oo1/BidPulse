@@ -46,6 +46,8 @@ type Config struct {
 	WSTicketTTL                time.Duration
 	ShutdownTimeout            time.Duration
 	InitialVirtualBalanceCents int64
+	AuctionRetentionTTL        time.Duration
+	AuctionCleanupInterval     time.Duration
 }
 
 func Load(logger *slog.Logger) (Config, error) {
@@ -83,6 +85,18 @@ func Load(logger *slog.Logger) (Config, error) {
 		return Config{}, err
 	}
 	shutdownTimeout, err := parseDuration(getEnvOrDefault("SHUTDOWN_TIMEOUT", "15s"), "SHUTDOWN_TIMEOUT")
+	if err != nil {
+		return Config{}, err
+	}
+	auctionRetentionTTL := 15 * time.Minute
+	if rawRetention := strings.TrimSpace(os.Getenv("AUCTION_RETENTION_TTL")); rawRetention != "" {
+		parsedRetention, parseErr := time.ParseDuration(rawRetention)
+		if parseErr != nil || parsedRetention < 0 {
+			return Config{}, fmt.Errorf("invalid AUCTION_RETENTION_TTL %q: must be >= 0 duration", rawRetention)
+		}
+		auctionRetentionTTL = parsedRetention
+	}
+	auctionCleanupInterval, err := parseDuration(getEnvOrDefault("AUCTION_CLEANUP_INTERVAL", "1m"), "AUCTION_CLEANUP_INTERVAL")
 	if err != nil {
 		return Config{}, err
 	}
@@ -211,6 +225,8 @@ func Load(logger *slog.Logger) (Config, error) {
 		WSTicketTTL:                wsTicketTTL,
 		ShutdownTimeout:            shutdownTimeout,
 		InitialVirtualBalanceCents: initialBalanceCents,
+		AuctionRetentionTTL:        auctionRetentionTTL,
+		AuctionCleanupInterval:     auctionCleanupInterval,
 	}, nil
 }
 

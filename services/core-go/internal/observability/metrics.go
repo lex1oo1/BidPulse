@@ -12,6 +12,7 @@ type Metrics struct {
 	OutboxDeliveryAttempts *prometheus.CounterVec
 	GRPCRequestDuration    *prometheus.HistogramVec
 	HTTPRequestsTotal      *prometheus.CounterVec
+	AuctionsPurgedTotal    prometheus.Counter
 }
 
 func NewMetrics() *Metrics {
@@ -45,6 +46,10 @@ func NewMetrics() *Metrics {
 			Name: "bidpulse_http_requests_total",
 			Help: "Total HTTP API requests by method, route, and status code.",
 		}, []string{"method", "path", "status"}),
+		AuctionsPurgedTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "bidpulse_auctions_purged_total",
+			Help: "Total expired auctions purged by retention cleanup.",
+		}),
 	}
 
 	reg.MustRegister(
@@ -54,6 +59,7 @@ func NewMetrics() *Metrics {
 		m.OutboxDeliveryAttempts,
 		m.GRPCRequestDuration,
 		m.HTTPRequestsTotal,
+		m.AuctionsPurgedTotal,
 	)
 
 	return m

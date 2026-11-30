@@ -232,7 +232,15 @@ func main() {
 	}
 
 	errCh := make(chan error, 3)
+	auctionCleaner := service.NewAuctionCleaner(
+		biddingEng,
+		cfg.AuctionRetentionTTL,
+		cfg.AuctionCleanupInterval,
+		logger,
+		metrics,
+	)
 	go relay.Run(ctx)
+	go auctionCleaner.Run(ctx)
 	go func() {
 		logger.InfoContext(ctx, "starting gRPC server", slog.String("addr", cfg.GRPCAddr))
 		if err := grpcServer.Serve(grpcListener); err != nil {

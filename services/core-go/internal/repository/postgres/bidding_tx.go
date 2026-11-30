@@ -62,7 +62,7 @@ func (s *Store) PlaceBidTx(ctx context.Context, input domain.PlaceBidInput) (dom
 			       a.anti_snipe_window_seconds, a.anti_snipe_extend_seconds, a.max_extensions, a.extension_count,
 			       a.version, NOW()
 			FROM auctions a
-			WHERE a.id = $1
+			WHERE a.id = $1 AND a.deleted_at IS NULL
 			FOR UPDATE`
 		var auction domain.Auction
 		var dbNow time.Time
@@ -300,7 +300,7 @@ func (s *Store) SettleAuctionTx(ctx context.Context, auctionID uuid.UUID, idempo
 			SELECT id, seller_id, title, reserve_price_cents, current_price_cents, current_high_bid_id, current_high_bidder_id,
 			       bid_count, status, ends_at, settled_at, version, NOW()
 			FROM auctions
-			WHERE id = $1
+			WHERE id = $1 AND deleted_at IS NULL
 			FOR UPDATE`
 		var auction domain.Auction
 		var dbNow time.Time
@@ -529,7 +529,7 @@ func (s *Store) NotifyEndingSoonTx(ctx context.Context, auctionID uuid.UUID, sec
 		var currentPrice int64
 		err := tx.QueryRow(ctx, `
 			SELECT title, status, ending_soon_notified_at, current_price_cents
-			FROM auctions WHERE id = $1 FOR UPDATE`, auctionID,
+			FROM auctions WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, auctionID,
 		).Scan(&title, &status, &notifiedAt, &currentPrice)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.ErrNotFound
@@ -623,7 +623,7 @@ func (s *Store) CancelAuctionTx(ctx context.Context, auctionID, actorID uuid.UUI
 			       bid_count, status, starts_at, original_ends_at, ends_at,
 			       anti_snipe_window_seconds, anti_snipe_extend_seconds, max_extensions, extension_count,
 			       ending_soon_notified_at, settled_at, version, created_at, updated_at, NOW()
-			FROM auctions WHERE id = $1 FOR UPDATE`
+			FROM auctions WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`
 		var dbNow time.Time
 		err = tx.QueryRow(ctx, lockSQL, auctionID).Scan(
 			&cancelled.ID, &cancelled.SellerID, &cancelled.Title, &cancelled.Description, &cancelled.Condition, &cancelled.Currency,
@@ -941,4 +941,167 @@ func completeIdempotency(ctx context.Context, tx pgx.Tx, scope string, actorID u
 		return fmt.Errorf("complete idempotency: %w", err)
 	}
 	return nil
+}
+
+// PurgeExpiredAuctionsTx soft-deletes auctions older than olderThan, scrubs potentially
+// abusive titles/descriptions/notifications, releases active bidder escrow cleanly, and
+// emits outbox events + audit logs inside a single ACID transaction.
+func (s *Store) PurgeExpiredAuctionsTx(ctx context.Context, olderThan time.Duration, limit int) ([]domain.PurgedAuction, error) {
+	if olderThan <= 0 {
+		return nil, nil
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+
+	type purgeCandidate struct {
+		id              uuid.UUID
+		status          domain.AuctionStatus
+		currentPrice    int64
+		highBidID       *uuid.UUID
+		highBidderID    *uuid.UUID
+		previousVersion int64
+	}
+
+	var purged []domain.PurgedAuction
+	err := withTx(ctx, s.Pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT id, status, current_price_cents, current_high_bid_id, current_high_bidder_id, version
+			FROM auctions
+			WHERE deleted_at IS NULL
+			  AND created_at <= NOW() - make_interval(secs => $1)
+			ORDER BY created_at ASC
+			LIMIT $2
+			FOR UPDATE SKIP LOCKED`, olderThan.Seconds(), limit)
+		if err != nil {
+			return fmt.Errorf("select expired auctions: %w", err)
+		}
+		var candidates []purgeCandidate
+		var walletIDs []uuid.UUID
+		for rows.Next() {
+			var c purgeCandidate
+			if scanErr := rows.Scan(&c.id, &c.status, &c.currentPrice, &c.highBidID, &c.highBidderID, &c.previousVersion); scanErr != nil {
+				rows.Close()
+				return fmt.Errorf("scan expired auction: %w", scanErr)
+			}
+			candidates = append(candidates, c)
+			if c.status != domain.AuctionStatusSettled &&
+				c.status != domain.AuctionStatusNoBids &&
+				c.status != domain.AuctionStatusCancelled &&
+				c.highBidderID != nil &&
+				c.currentPrice > 0 {
+				walletIDs = append(walletIDs, *c.highBidderID)
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(candidates) == 0 {
+			return nil
+		}
+
+		var wallets map[uuid.UUID]domain.Wallet
+		if len(walletIDs) > 0 {
+			wallets, err = lockWalletsAscending(ctx, tx, walletIDs)
+			if err != nil {
+				return err
+			}
+		}
+
+		purged = make([]domain.PurgedAuction, 0, len(candidates))
+		for _, c := range candidates {
+			var releasedCents int64
+			terminal := c.status == domain.AuctionStatusSettled ||
+				c.status == domain.AuctionStatusNoBids ||
+				c.status == domain.AuctionStatusCancelled
+			if !terminal && c.highBidderID != nil && c.currentPrice > 0 {
+				w, ok := wallets[*c.highBidderID]
+				if !ok {
+					return fmt.Errorf("high bidder wallet missing during purge: %w", domain.ErrNotFound)
+				}
+				availAfter, addErr := domain.CheckedAddInt64(w.AvailableCents, c.currentPrice)
+				if addErr != nil {
+					return addErr
+				}
+				lockedAfter := w.LockedCents - c.currentPrice
+				if updErr := updateWalletAndLedger(
+					ctx, tx, w.UserID, &c.id, c.highBidID, domain.LedgerEscrowRelease,
+					c.currentPrice, -c.currentPrice, availAfter, lockedAfter,
+					"purge_release:"+c.id.String(),
+				); updErr != nil {
+					return updErr
+				}
+				w.AvailableCents = availAfter
+				w.LockedCents = lockedAfter
+				w.Version++
+				wallets[*c.highBidderID] = w
+				releasedCents = c.currentPrice
+
+				if _, bidErr := tx.Exec(ctx, `
+					UPDATE bids SET status = 'LOST'
+					WHERE auction_id = $1 AND status = 'ACCEPTED'`, c.id); bidErr != nil {
+					return fmt.Errorf("mark purged auction bids lost: %w", bidErr)
+				}
+			}
+
+			var newVersion int64
+			var newStatus domain.AuctionStatus
+			if err := tx.QueryRow(ctx, `
+				UPDATE auctions
+				SET status = CASE
+				        WHEN status IN ('SETTLED', 'NO_BIDS', 'CANCELLED') THEN status
+				        ELSE 'CANCELLED'
+				    END,
+				    title = '[Removed]',
+				    description = '',
+				    deleted_at = NOW(),
+				    version = version + 1
+				WHERE id = $1
+				RETURNING status, version`, c.id).Scan(&newStatus, &newVersion); err != nil {
+				return fmt.Errorf("soft-delete expired auction: %w", err)
+			}
+
+			if _, err := tx.Exec(ctx, `
+				UPDATE notifications
+				SET title = 'Auction removed',
+				    body = 'This auction was removed after the retention window.'
+				WHERE auction_id = $1`, c.id); err != nil {
+				return fmt.Errorf("scrub purged auction notifications: %w", err)
+			}
+
+			payload, _ := json.Marshal(map[string]any{
+				"auction_id": c.id.String(),
+				"status":     newStatus,
+				"reason":     "retention_expired",
+				"version":    newVersion,
+			})
+			if err := insertOutboxEvent(ctx, tx, "auction", c.id, "auction_deleted", "bidpulse:auction:"+c.id.String(), payload, ""); err != nil {
+				return err
+			}
+			if err := insertOutboxEvent(ctx, tx, "auction", c.id, "auction_deleted", "bidpulse:lobby", payload, ""); err != nil {
+				return err
+			}
+			if err := recordAuditLogTx(ctx, tx, nil, "system", "auction.auto_purge", "auction", &c.id, map[string]any{
+				"previous_status":       c.status,
+				"released_escrow_cents": releasedCents,
+			}, "", ""); err != nil {
+				return err
+			}
+
+			purged = append(purged, domain.PurgedAuction{
+				ID:                  c.id,
+				Version:             newVersion,
+				PreviousStatus:      c.status,
+				ReleasedEscrowCents: releasedCents,
+			})
+		}
+
+		_, err = tx.Exec(ctx, "SELECT pg_notify('outbox_wakeup', '')")
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return purged, nil
 }

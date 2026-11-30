@@ -327,7 +327,7 @@ func (s *Store) GetAuctionByID(_ context.Context, auctionID uuid.UUID) (domain.A
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a, ok := s.auctions[auctionID]
-	if !ok {
+	if !ok || a.DeletedAt != nil {
 		return domain.Auction{}, domain.ErrNotFound
 	}
 	return a, nil
@@ -341,6 +341,9 @@ func (s *Store) List(_ context.Context, statusFilter *domain.AuctionStatus, limi
 	}
 	var out []domain.Auction
 	for _, a := range s.auctions {
+		if a.DeletedAt != nil {
+			continue
+		}
 		if statusFilter != nil && a.Status != *statusFilter {
 			continue
 		}
@@ -365,6 +368,10 @@ func (s *Store) ListBids(_ context.Context, auctionID uuid.UUID, limit int) ([]d
 	defer s.mu.Unlock()
 	if limit <= 0 || limit > 200 {
 		limit = 50
+	}
+	a, ok := s.auctions[auctionID]
+	if !ok || a.DeletedAt != nil {
+		return []domain.Bid{}, nil
 	}
 	var out []domain.Bid
 	for _, b := range s.bids {
@@ -412,7 +419,7 @@ func (s *Store) PlaceBidTx(_ context.Context, input domain.PlaceBidInput) (domai
 	}
 
 	a, ok := s.auctions[input.AuctionID]
-	if !ok {
+	if !ok || a.DeletedAt != nil {
 		res := domain.PlaceBidResult{
 			Accepted:        false,
 			RejectionReason: bidpulsev1.BidRejectionReason_BID_REJECTION_REASON_AUCTION_NOT_FOUND,
@@ -619,7 +626,7 @@ func (s *Store) SettleAuctionTx(_ context.Context, auctionID uuid.UUID, idempote
 	}
 
 	a, ok := s.auctions[auctionID]
-	if !ok {
+	if !ok || a.DeletedAt != nil {
 		return domain.SettleAuctionResult{}, domain.ErrNotFound
 	}
 	if a.Status == domain.AuctionStatusSettled || a.Status == domain.AuctionStatusNoBids || a.Status == domain.AuctionStatusCancelled {
@@ -776,7 +783,7 @@ func (s *Store) NotifyEndingSoonTx(_ context.Context, auctionID uuid.UUID, secon
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a, ok := s.auctions[auctionID]
-	if !ok {
+	if !ok || a.DeletedAt != nil {
 		return domain.NotifyEndingSoonResult{}, domain.ErrNotFound
 	}
 	if a.Status != domain.AuctionStatusActive {
@@ -827,7 +834,7 @@ func (s *Store) CancelAuctionTx(_ context.Context, auctionID, actorID uuid.UUID,
 	}
 
 	a, ok := s.auctions[auctionID]
-	if !ok {
+	if !ok || a.DeletedAt != nil {
 		return domain.Auction{}, domain.ErrNotFound
 	}
 	if a.Status == domain.AuctionStatusSettled || a.Status == domain.AuctionStatusNoBids || a.Status == domain.AuctionStatusCancelled {
@@ -1279,4 +1286,101 @@ func (s *Store) appendAudit(actorID *uuid.UUID, actorRole, action, resourceType 
 		CreatedAt:    s.nowUTC(),
 	})
 	s.nextAuditID++
+}
+
+func (s *Store) PurgeExpiredAuctionsTx(_ context.Context, olderThan time.Duration, limit int) ([]domain.PurgedAuction, error) {
+	if olderThan <= 0 {
+		return nil, nil
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := s.nowUTC()
+	cutoff := now.Add(-olderThan)
+
+	var expired []*domain.Auction
+	for _, a := range s.auctions {
+		if a.DeletedAt != nil || a.CreatedAt.After(cutoff) {
+			continue
+		}
+		copyA := a
+		expired = append(expired, &copyA)
+	}
+	sort.Slice(expired, func(i, j int) bool {
+		return expired[i].CreatedAt.Before(expired[j].CreatedAt)
+	})
+	if len(expired) > limit {
+		expired = expired[:limit]
+	}
+
+	purged := make([]domain.PurgedAuction, 0, len(expired))
+	for _, a := range expired {
+		var released int64
+		prevStatus := a.Status
+		terminal := prevStatus == domain.AuctionStatusSettled ||
+			prevStatus == domain.AuctionStatusNoBids ||
+			prevStatus == domain.AuctionStatusCancelled
+		if !terminal && a.CurrentHighBidderID != nil && a.CurrentPriceCents > 0 {
+			w := s.wallets[*a.CurrentHighBidderID]
+			availAfter, err := domain.CheckedAddInt64(w.AvailableCents, a.CurrentPriceCents)
+			if err != nil {
+				return nil, err
+			}
+			w.AvailableCents = availAfter
+			w.LockedCents -= a.CurrentPriceCents
+			w.Version++
+			w.UpdatedAt = now
+			s.wallets[*a.CurrentHighBidderID] = w
+			s.appendLedger(*a.CurrentHighBidderID, &a.ID, a.CurrentHighBidID, domain.LedgerEscrowRelease, a.CurrentPriceCents, -a.CurrentPriceCents, w.AvailableCents, w.LockedCents, "purge_release:"+a.ID.String(), now)
+			released = a.CurrentPriceCents
+
+			for i := range s.bids {
+				if s.bids[i].AuctionID == a.ID && s.bids[i].Status == domain.BidStatusAccepted {
+					s.bids[i].Status = domain.BidStatusLost
+				}
+			}
+		}
+
+		if !terminal {
+			a.Status = domain.AuctionStatusCancelled
+		}
+		a.Title = "[Removed]"
+		a.Description = ""
+		deletedAt := now
+		a.DeletedAt = &deletedAt
+		a.Version++
+		a.UpdatedAt = now
+		s.auctions[a.ID] = *a
+
+		for i := range s.notifications {
+			if s.notifications[i].AuctionID == a.ID {
+				s.notifications[i].Title = "Auction removed"
+				s.notifications[i].Body = "This auction was removed after the retention window."
+			}
+		}
+
+		payload, _ := json.Marshal(map[string]any{
+			"auction_id": a.ID.String(),
+			"status":     a.Status,
+			"reason":     "retention_expired",
+			"version":    a.Version,
+		})
+		s.appendOutbox("auction", a.ID, "auction_deleted", "bidpulse:auction:"+a.ID.String(), payload, "")
+		s.appendOutbox("auction", a.ID, "auction_deleted", "bidpulse:lobby", payload, "")
+		s.appendAudit(nil, "system", "auction.auto_purge", "auction", &a.ID, map[string]any{
+			"previous_status":       prevStatus,
+			"released_escrow_cents": released,
+		}, "", "")
+
+		purged = append(purged, domain.PurgedAuction{
+			ID:                  a.ID,
+			Version:             a.Version,
+			PreviousStatus:      prevStatus,
+			ReleasedEscrowCents: released,
+		})
+	}
+	return purged, nil
 }
