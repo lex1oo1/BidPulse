@@ -314,6 +314,7 @@ CODE_SPAN_RE = re.compile(r"`([^`]+)`")
 
 
 USERNAME_RE = re.compile(r"^\S{1,64}$")
+BASE_PATH_RE = re.compile(r"^(/[a-zA-Z0-9_-]+)+$")
 MIN_PASSWORD_LEN = 12
 MAX_PASSWORD_BYTES = 1024
 SCRYPT_MAXMEM = 32 * 1024 * 1024
@@ -349,10 +350,36 @@ def validate_username(username: str) -> str:
     return username
 
 
+def normalize_base_path(raw: str) -> str:
+    if raw in ("", "/"):
+        return ""
+    if not raw.startswith("/") or any(ch.isspace() for ch in raw):
+        raise ValueError(
+            f"Invalid DOCS_BASE_PATH {raw!r}: must start with '/' and contain no whitespace."
+        )
+    trimmed = raw.rstrip("/")
+    if not BASE_PATH_RE.fullmatch(trimmed):
+        raise ValueError(
+            f"Invalid DOCS_BASE_PATH {raw!r}: only URL-safe path segments [a-zA-Z0-9_-] are allowed."
+        )
+    return trimmed
+
+
+def with_base_path(base_path: str, path: str) -> str:
+    if not base_path:
+        return path
+    if path == "/":
+        return f"{base_path}/"
+    return f"{base_path}{path}"
+
+
 def parse_scrypt_hash(encoded: str) -> tuple[int, int, int, bytes, bytes]:
-    parts = encoded.split("$")
+    sep = ":" if encoded.startswith("scrypt:") else "$"
+    parts = encoded.split(sep)
     if len(parts) != 6 or parts[0] != "scrypt":
-        raise ValueError("Invalid scrypt hash format; expected scrypt$n$r$p$salt$digest.")
+        raise ValueError(
+            "Invalid scrypt hash format; expected scrypt$n$r$p$salt$digest or scrypt:n:r:p:salt:digest."
+        )
     try:
         n = int(parts[1])
         r = int(parts[2])
@@ -381,7 +408,10 @@ def hash_password(
     n: int = SCRYPT_DEFAULT_N,
     r: int = SCRYPT_DEFAULT_R,
     p: int = SCRYPT_DEFAULT_P,
+    sep: str = "$",
 ) -> str:
+    if sep not in {"$", ":"}:
+        raise ValueError("scrypt delimiter must be '$' or ':'.")
     if len(password) < MIN_PASSWORD_LEN:
         raise ValueError(f"Password must be at least {MIN_PASSWORD_LEN} characters.")
     pw_bytes = password.encode("utf-8")
@@ -399,7 +429,7 @@ def hash_password(
     )
     salt_b64 = base64.b64encode(salt).decode("ascii")
     digest_b64 = base64.b64encode(digest).decode("ascii")
-    return f"scrypt${n}${r}${p}${salt_b64}${digest_b64}"
+    return sep.join(("scrypt", str(n), str(r), str(p), salt_b64, digest_b64))
 
 
 def verify_password(password: str, encoded_hash: str) -> bool:
@@ -587,7 +617,7 @@ class AuthManager:
         return f"{self.cookie_name}=; Path=/; HttpOnly{secure_attr}; SameSite=Strict; Max-Age=0"
 
 
-def sanitize_href(raw_url: str, current_web_dir: str) -> str | None:
+def sanitize_href(raw_url: str, current_web_dir: str, *, base_path: str = "") -> str | None:
     parsed = urlparse(raw_url.strip())
     if parsed.scheme in {"http", "https"}:
         return raw_url.strip()
@@ -606,10 +636,11 @@ def sanitize_href(raw_url: str, current_web_dir: str) -> str | None:
         return None
     if not joined.startswith("/"):
         joined = "/" + joined
-    return f"{joined}#{parsed.fragment}" if parsed.fragment else joined
+    prefixed = with_base_path(base_path, joined)
+    return f"{prefixed}#{parsed.fragment}" if parsed.fragment else prefixed
 
 
-def format_inline(text: str, current_web_dir: str) -> str:
+def format_inline(text: str, current_web_dir: str, *, base_path: str = "") -> str:
     tokens: list[str] = []
 
     def stash(html_fragment: str) -> str:
@@ -622,7 +653,7 @@ def format_inline(text: str, current_web_dir: str) -> str:
 
     def replace_link(match: re.Match[str]) -> str:
         is_img, label, raw_target = match.group(1), match.group(2), match.group(3)
-        safe_url = sanitize_href(raw_target, current_web_dir)
+        safe_url = sanitize_href(raw_target, current_web_dir, base_path=base_path)
         escaped_label = html.escape(label)
         if not safe_url:
             return escaped_label
@@ -644,11 +675,14 @@ def format_inline(text: str, current_web_dir: str) -> str:
     return escaped
 
 
-def render_markdown(md_text: str, current_web_dir: str) -> str:
+def render_markdown(md_text: str, current_web_dir: str, *, base_path: str = "") -> str:
     lines = md_text.splitlines()
     out: list[str] = []
     i = 0
     in_list: str | None = None
+
+    def inline(chunk: str) -> str:
+        return format_inline(chunk, current_web_dir, base_path=base_path)
 
     def close_list() -> None:
         nonlocal in_list
@@ -695,7 +729,7 @@ def render_markdown(md_text: str, current_web_dir: str) -> str:
         if heading_match:
             close_list()
             level = len(heading_match.group(1))
-            out.append(f"<h{level}>{format_inline(heading_match.group(2), current_web_dir)}</h{level}>")
+            out.append(f"<h{level}>{inline(heading_match.group(2))}</h{level}>")
             i += 1
             continue
 
@@ -704,14 +738,14 @@ def render_markdown(md_text: str, current_web_dir: str) -> str:
             headers = [c.strip() for c in stripped.strip("|").split("|")]
             out.append("<table><thead><tr>")
             for h_cell in headers:
-                out.append(f"<th>{format_inline(h_cell, current_web_dir)}</th>")
+                out.append(f"<th>{inline(h_cell)}</th>")
             out.append("</tr></thead><tbody>")
             i += 2
             while i < len(lines) and lines[i].strip().startswith("|"):
                 row_cells = [c.strip() for c in lines[i].strip().strip("|").split("|")]
                 out.append("<tr>")
                 for cell in row_cells:
-                    out.append(f"<td>{format_inline(cell, current_web_dir)}</td>")
+                    out.append(f"<td>{inline(cell)}</td>")
                 out.append("</tr>")
                 i += 1
             out.append("</tbody></table>")
@@ -723,7 +757,7 @@ def render_markdown(md_text: str, current_web_dir: str) -> str:
             while i < len(lines) and lines[i].strip().startswith(">"):
                 quote_lines.append(lines[i].strip()[1:].strip())
                 i += 1
-            out.append(f"<blockquote>{format_inline(' '.join(quote_lines), current_web_dir)}</blockquote>")
+            out.append(f"<blockquote>{inline(' '.join(quote_lines))}</blockquote>")
             continue
 
         ul_match = re.match(r"^[-*]\s+(.+)$", stripped)
@@ -735,7 +769,7 @@ def render_markdown(md_text: str, current_web_dir: str) -> str:
                 close_list()
                 out.append(f"<{tag}>")
                 in_list = tag
-            out.append(f"<li>{format_inline(content, current_web_dir)}</li>")
+            out.append(f"<li>{inline(content)}</li>")
             i += 1
             continue
 
@@ -753,7 +787,7 @@ def render_markdown(md_text: str, current_web_dir: str) -> str:
                 break
             para_lines.append(nxt)
             i += 1
-        out.append(f"<p>{format_inline(' '.join(para_lines), current_web_dir)}</p>")
+        out.append(f"<p>{inline(' '.join(para_lines))}</p>")
 
     close_list()
     return "\n".join(out)
@@ -764,36 +798,41 @@ def build_page(
     body_html: str,
     active_path: str,
     *,
+    base_path: str = "",
     badge_text: str = "Loopback Only • CSP script-src 'none'",
     logout_csrf_token: str | None = None,
 ) -> bytes:
     nav_links = []
     for label, href in NAV_ITEMS:
         cls = ' class="active"' if active_path == href else ""
-        nav_links.append(f'<a href="{href}"{cls}>{html.escape(label)}</a>')
+        full_href = html.escape(with_base_path(base_path, href), quote=True)
+        nav_links.append(f'<a href="{full_href}"{cls}>{html.escape(label)}</a>')
 
     comp_links = []
     for label, href in COMPANION_ITEMS:
         cls = ' class="active"' if active_path == href else ""
-        comp_links.append(f'<a href="{href}"{cls}>{html.escape(label)}</a>')
+        full_href = html.escape(with_base_path(base_path, href), quote=True)
+        comp_links.append(f'<a href="{full_href}"{cls}>{html.escape(label)}</a>')
 
     logout_block = ""
     if logout_csrf_token:
         escaped_csrf = html.escape(logout_csrf_token, quote=True)
+        logout_action = html.escape(with_base_path(base_path, "/logout"), quote=True)
         logout_block = (
-            '<form class="logout-form" method="post" action="/logout">'
+            f'<form class="logout-form" method="post" action="{logout_action}">'
             f'<input type="hidden" name="csrf_token" value="{escaped_csrf}" />'
             '<button class="logout-btn" type="submit">Sign Out</button>'
             "</form>"
         )
 
+    stylesheet_href = html.escape(with_base_path(base_path, "/static/style.css"), quote=True)
     doc = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{html.escape(title)} — BidPulse C4 Docs</title>
-  <link rel="stylesheet" href="/static/style.css" />
+  <link rel="stylesheet" href="{stylesheet_href}" />
 </head>
 <body>
   <nav class="sidebar" aria-label="Architecture navigation">
@@ -817,10 +856,12 @@ def build_page(
 def build_login_page(
     csrf_token: str,
     *,
+    base_path: str = "",
     error_message: str | None = None,
     badge_text: str = "Auth Required • CSP script-src 'none'",
 ) -> bytes:
     escaped_csrf = html.escape(csrf_token, quote=True)
+    login_action = html.escape(with_base_path(base_path, "/login"), quote=True)
     error_html = (
         f'<div class="login-error" role="alert">{html.escape(error_message)}</div>'
         if error_message
@@ -831,7 +872,7 @@ def build_login_page(
   <h1 id="login-heading">Sign in to BidPulse Docs</h1>
   <p>Separate documentation credentials are required to view architecture diagrams.</p>
   {error_html}
-  <form method="post" action="/login">
+  <form method="post" action="{login_action}">
     <input type="hidden" name="csrf_token" value="{escaped_csrf}" />
     <label for="username">Username</label>
     <input id="username" name="username" type="text" required autocomplete="username" maxlength="64" />
@@ -841,7 +882,7 @@ def build_login_page(
   </form>
 </section>
 """
-    return build_page("Sign In", body, "/login", badge_text=badge_text)
+    return build_page("Sign In", body, "/login", base_path=base_path, badge_text=badge_text)
 
 
 class DocsHandler(BaseHTTPRequestHandler):
@@ -851,12 +892,29 @@ class DocsHandler(BaseHTTPRequestHandler):
         docs_root: Path,
         auth_manager: AuthManager | None = None,
         tls_active: bool = False,
+        base_path: str = "",
         **kwargs: object,
     ) -> None:
         self.docs_root = docs_root.resolve()
         self.auth_manager = auth_manager
         self.tls_active = tls_active
+        self.base_path = base_path
         super().__init__(*args, **kwargs)
+
+    def _app_path(self, route: str) -> str:
+        return with_base_path(self.base_path, route)
+
+    def _strip_base_path(self, req_path: str) -> str | None:
+        if req_path == "/healthz":
+            return "/healthz"
+        if not self.base_path:
+            return req_path
+        if req_path == self.base_path:
+            return "/"
+        prefix = f"{self.base_path}/"
+        if req_path.startswith(prefix):
+            return req_path[len(self.base_path):]
+        return None
 
     def setup(self) -> None:
         super().setup()
@@ -996,7 +1054,7 @@ class DocsHandler(BaseHTTPRequestHandler):
         )
         accept = self.headers.get("Accept", "")
         if "text/html" in accept.lower():
-            self.send_redirect("/login", extra_headers=clear_headers)
+            self.send_redirect(self._app_path("/login"), extra_headers=clear_headers)
         else:
             headers = [('WWW-Authenticate', 'Basic realm="BidPulse Docs"')]
             if clear_headers:
@@ -1085,7 +1143,10 @@ class DocsHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
-        req_path = parsed.path
+        req_path = self._strip_base_path(parsed.path)
+        if req_path is None:
+            self.send_bytes(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Not Found")
+            return
 
         if req_path == "/static/style.css":
             self.send_bytes(HTTPStatus.OK, "text/css; charset=utf-8", SAFE_CSS.encode("utf-8"))
@@ -1097,14 +1158,18 @@ class DocsHandler(BaseHTTPRequestHandler):
 
         if req_path == "/login":
             if self.auth_manager is None:
-                self.send_redirect("/")
+                self.send_redirect(self._app_path("/"))
                 return
             raw_cookie = self._extract_session_cookie()
             if raw_cookie and self.auth_manager.validate_session(raw_cookie) is not None:
-                self.send_redirect("/")
+                self.send_redirect(self._app_path("/"))
                 return
             csrf_token = self.auth_manager.issue_csrf_token(binding="login")
-            body = build_login_page(csrf_token, badge_text=self.badge_text())
+            body = build_login_page(
+                csrf_token,
+                base_path=self.base_path,
+                badge_text=self.badge_text(),
+            )
             self.send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", body)
             return
 
@@ -1122,6 +1187,7 @@ class DocsHandler(BaseHTTPRequestHandler):
                 "Not Found",
                 "<h1>404 Not Found</h1><p>Document not found.</p>",
                 "/",
+                base_path=self.base_path,
                 badge_text=self.badge_text(),
                 logout_csrf_token=logout_csrf,
             )
@@ -1140,7 +1206,7 @@ class DocsHandler(BaseHTTPRequestHandler):
         active = "/" if rel_web == "/c4/README.md" else rel_web
         web_dir = posixpath.dirname(rel_web)
         md_raw = target.read_text(encoding="utf-8")
-        rendered = render_markdown(md_raw, web_dir)
+        rendered = render_markdown(md_raw, web_dir, base_path=self.base_path)
         title = target.stem
         self.send_bytes(
             HTTPStatus.OK,
@@ -1149,6 +1215,7 @@ class DocsHandler(BaseHTTPRequestHandler):
                 title,
                 rendered,
                 active,
+                base_path=self.base_path,
                 badge_text=self.badge_text(),
                 logout_csrf_token=logout_csrf,
             ),
@@ -1159,7 +1226,11 @@ class DocsHandler(BaseHTTPRequestHandler):
             self.send_bytes(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Not Found")
             return
 
-        req_path = urlparse(self.path).path
+        req_path = self._strip_base_path(urlparse(self.path).path)
+        if req_path is None:
+            self.send_bytes(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Not Found")
+            return
+
         if req_path == "/login":
             form = self._read_form_body()
             if form is None:
@@ -1191,6 +1262,7 @@ class DocsHandler(BaseHTTPRequestHandler):
                 fresh_csrf = self.auth_manager.issue_csrf_token(binding="login")
                 body = build_login_page(
                     fresh_csrf,
+                    base_path=self.base_path,
                     error_message="Invalid username or password.",
                     badge_text=self.badge_text(),
                 )
@@ -1200,7 +1272,7 @@ class DocsHandler(BaseHTTPRequestHandler):
             self.auth_manager.clear_login_failures(client_ip)
             raw_token, _ = self.auth_manager.create_session()
             self.send_redirect(
-                "/",
+                self._app_path("/"),
                 extra_headers=[("Set-Cookie", self.auth_manager.format_session_cookie(raw_token))],
             )
             return
@@ -1214,7 +1286,7 @@ class DocsHandler(BaseHTTPRequestHandler):
             session_digest = self.auth_manager.validate_session(raw_cookie)
             if session_digest is None:
                 self.send_redirect(
-                    "/login",
+                    self._app_path("/login"),
                     extra_headers=[("Set-Cookie", self.auth_manager.format_clear_cookie())],
                 )
                 return
@@ -1232,7 +1304,7 @@ class DocsHandler(BaseHTTPRequestHandler):
 
             self.auth_manager.revoke_session(raw_cookie)
             self.send_redirect(
-                "/login",
+                self._app_path("/login"),
                 extra_headers=[("Set-Cookie", self.auth_manager.format_clear_cookie())],
             )
             return
@@ -1240,7 +1312,7 @@ class DocsHandler(BaseHTTPRequestHandler):
         self.send_bytes(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Not Found")
 
 
-def _run_hash_password_cli() -> int:
+def _run_hash_password_cli(fmt: str = "dollar") -> int:
     password = os.environ.get("DOCS_AUTH_PASSWORD", "")
     if not password:
         try:
@@ -1254,8 +1326,9 @@ def _run_hash_password_cli() -> int:
             sys.stderr.write("\nAborted.\n")
             return 2
 
+    sep = ":" if fmt == "colon" else "$"
     try:
-        encoded = hash_password(password)
+        encoded = hash_password(password, sep=sep)
     except ValueError as exc:
         sys.stderr.write(f"Error: {exc}\n")
         return 2
@@ -1298,7 +1371,9 @@ def create_server(
     tls_cert: str = "",
     tls_key: str = "",
     behind_tls_proxy: bool = False,
+    base_path: str = "",
 ) -> tuple[ThreadingHTTPServer, AuthManager | None, bool, bool]:
+    normalized_base = normalize_base_path(base_path)
     non_loopback = not is_loopback_host(host)
     if non_loopback and not allow_non_loopback:
         raise ValueError(
@@ -1338,6 +1413,7 @@ def create_server(
         docs_root=docs_root,
         auth_manager=auth_manager,
         tls_active=tls_active,
+        base_path=normalized_base,
     )
     server = ThreadingHTTPServer((host, port), handler_cls)
     if ssl_ctx is not None:
@@ -1380,14 +1456,25 @@ def main() -> int:
         help="Server runs behind a TLS-terminating reverse proxy; enables Secure cookies and HSTS",
     )
     parser.add_argument(
+        "--base-path",
+        default=os.environ.get("DOCS_BASE_PATH", ""),
+        help="Optional URL prefix such as /docs when mounted under a main site path (env: DOCS_BASE_PATH)",
+    )
+    parser.add_argument(
         "--hash-password",
         action="store_true",
         help="Print a salted scrypt hash for DOCS_AUTH_PASSWORD_HASH and exit",
     )
+    parser.add_argument(
+        "--format",
+        choices=("dollar", "colon"),
+        default="dollar",
+        help="Output delimiter for --hash-password ('colon' avoids Docker Compose $ interpolation)",
+    )
     args = parser.parse_args()
 
     if args.hash_password:
-        return _run_hash_password_cli()
+        return _run_hash_password_cli(args.format)
 
     repo_root = Path(__file__).resolve().parents[2]
     docs_root = (repo_root / "docs").resolve()
@@ -1405,6 +1492,7 @@ def main() -> int:
             tls_cert=args.tls_cert,
             tls_key=args.tls_key,
             behind_tls_proxy=args.behind_tls_proxy,
+            base_path=args.base_path,
         )
     except (ValueError, OSError, ssl.SSLError) as exc:
         sys.stderr.write(f"{exc}\n")
@@ -1421,8 +1509,11 @@ def main() -> int:
     mode = "auth" if auth_manager is not None else "open-loopback"
     if tls_active and not has_direct_tls:
         mode = f"{mode}+tls-proxy"
+    base_suffix = with_base_path(normalize_base_path(args.base_path), "/")
     bound_port = server.server_address[1]
-    sys.stdout.write(f"BidPulse C4 Docs serving cleanly at {scheme}://{args.host}:{bound_port}/ ({mode})\n")
+    sys.stdout.write(
+        f"BidPulse C4 Docs serving cleanly at {scheme}://{args.host}:{bound_port}{base_suffix} ({mode})\n"
+    )
     sys.stdout.flush()
     try:
         server.serve_forever()

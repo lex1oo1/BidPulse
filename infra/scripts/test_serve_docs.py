@@ -148,6 +148,40 @@ class ScryptAndCliFailClosedTests(unittest.TestCase):
         output_hash = proc.stdout.strip()
         self.assertTrue(serve_docs.verify_password("valid-long-docs-password", output_hash))
 
+    def test_colon_scrypt_hash_and_cli_format(self) -> None:
+        pw = "compose-safe-long-password!"
+        encoded = serve_docs.hash_password(pw, sep=":")
+        self.assertTrue(encoded.startswith("scrypt:16384:8:1:"))
+        self.assertNotIn("$", encoded)
+        self.assertTrue(serve_docs.verify_password(pw, encoded))
+        self.assertFalse(serve_docs.verify_password("wrong-pass-word-123", encoded))
+
+        env = dict(os.environ)
+        env["DOCS_AUTH_PASSWORD"] = pw
+        proc = subprocess.run(
+            [sys.executable, "-B", str(SCRIPT_PATH), "--hash-password", "--format", "colon"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        cli_hash = proc.stdout.strip()
+        self.assertNotIn("$", cli_hash)
+        self.assertTrue(cli_hash.startswith("scrypt:"))
+        self.assertTrue(serve_docs.verify_password(pw, cli_hash))
+
+    def test_normalize_base_path_validation(self) -> None:
+        self.assertEqual(serve_docs.normalize_base_path(""), "")
+        self.assertEqual(serve_docs.normalize_base_path("/"), "")
+        self.assertEqual(serve_docs.normalize_base_path("/docs"), "/docs")
+        self.assertEqual(serve_docs.normalize_base_path("/docs/"), "/docs")
+        self.assertEqual(serve_docs.normalize_base_path("/team-docs_v1/"), "/team-docs_v1")
+
+        for invalid in ("docs", "/docs/../etc", "/docs a", "//", "/docs?x=1"):
+            with self.assertRaises(ValueError, msg=f"Expected ValueError for {invalid!r}"):
+                serve_docs.normalize_base_path(invalid)
+
 
 class AuthenticatedDocsServerTests(unittest.TestCase):
     USER = "docs-reviewer"
@@ -185,7 +219,7 @@ class AuthenticatedDocsServerTests(unittest.TestCase):
             else:
                 os.environ[k] = val
 
-    def _start_server(self, *, behind_tls_proxy: bool) -> int:
+    def _start_server(self, *, behind_tls_proxy: bool, base_path: str = "") -> int:
         # Strict loopback bind only (127.0.0.1:0).
         server, _, _, _ = serve_docs.create_server(
             host="127.0.0.1",
@@ -193,6 +227,7 @@ class AuthenticatedDocsServerTests(unittest.TestCase):
             docs_root=DOCS_ROOT,
             require_auth=True,
             behind_tls_proxy=behind_tls_proxy,
+            base_path=base_path,
         )
         self.server = server
         self.thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -464,6 +499,88 @@ class AuthenticatedDocsServerTests(unittest.TestCase):
         self.assertEqual(digest, expected_digest)
         self.assertNotIn(raw_token, auth._sessions)
         self.assertIn(digest, auth._sessions)
+
+    def test_base_path_routing_auth_links_and_logout(self) -> None:
+        port = self._start_server(behind_tls_proxy=True, base_path="/docs")
+
+        # Healthcheck stays available at /healthz regardless of DOCS_BASE_PATH
+        status, _, body = self._request(port, "GET", "/healthz")
+        self.assertEqual(status, 200)
+        self.assertIn(b'"ok"', body)
+
+        # Requests outside /docs fail closed with 404
+        status, _, _ = self._request(port, "GET", "/", headers={"Accept": "text/html"})
+        self.assertEqual(status, 404)
+
+        # Unauthenticated browser request under /docs redirects to /docs/login
+        status, hdrs, _ = self._request(port, "GET", "/docs", headers={"Accept": "text/html"})
+        self.assertEqual(status, 303)
+        self.assertEqual(hdrs.get("location"), "/docs/login")
+
+        status, _, login_html = self._request(port, "GET", "/docs/login")
+        self.assertEqual(status, 200)
+        self.assertIn(b'href="/docs/static/style.css"', login_html)
+        self.assertIn(b'action="/docs/login"', login_html)
+        csrf_token = self._extract_csrf(login_html)
+
+        status, _, css_body = self._request(port, "GET", "/docs/static/style.css")
+        self.assertEqual(status, 200)
+        self.assertIn(b"nav.sidebar", css_body)
+
+        # Login POST to /docs/login -> 303 /docs/ with __Host- cookie at Path=/
+        payload = urlencode(
+            {"csrf_token": csrf_token, "username": self.USER, "password": self.PASSWORD}
+        ).encode("utf-8")
+        status, hdrs, _ = self._request(
+            port,
+            "POST",
+            "/docs/login",
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            body=payload,
+        )
+        self.assertEqual(status, 303)
+        self.assertEqual(hdrs.get("location"), "/docs/")
+        set_cookie = hdrs.get("set-cookie", "")
+        self.assertTrue(set_cookie.startswith("__Host-bidpulse_docs_session="))
+        self.assertIn("Path=/", set_cookie)
+        self.assertIn("HttpOnly", set_cookie)
+        self.assertIn("Secure", set_cookie)
+        self.assertIn("SameSite=Strict", set_cookie)
+        cookie_pair = set_cookie.split(";", 1)[0]
+
+        # Authenticated GET /docs/ rewrites nav and logout links under /docs
+        status, _, docs_html = self._request(port, "GET", "/docs/", headers={"Cookie": cookie_pair})
+        self.assertEqual(status, 200)
+        self.assertIn(b'href="/docs/c4/01-system-context.md"', docs_html)
+        self.assertIn(b'action="/docs/logout"', docs_html)
+        logout_csrf = self._extract_csrf(docs_html)
+
+        # Authenticated GET /docs/c4/01-system-context.md rewrites SVG asset paths under /docs
+        status, _, c1_html = self._request(
+            port, "GET", "/docs/c4/01-system-context.md", headers={"Cookie": cookie_pair}
+        )
+        self.assertEqual(status, 200)
+        self.assertIn(b'src="/docs/c4/assets/', c1_html)
+
+        # POST /docs/logout -> 303 /docs/login and revokes session
+        status, hdrs, _ = self._request(
+            port,
+            "POST",
+            "/docs/logout",
+            headers={
+                "Cookie": cookie_pair,
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+            body=urlencode({"csrf_token": logout_csrf}).encode("utf-8"),
+        )
+        self.assertEqual(status, 303)
+        self.assertEqual(hdrs.get("location"), "/docs/login")
+
+        status, hdrs, _ = self._request(
+            port, "GET", "/docs/", headers={"Cookie": cookie_pair, "Accept": "text/html"}
+        )
+        self.assertEqual(status, 303)
+        self.assertEqual(hdrs.get("location"), "/docs/login")
 
 
 if __name__ == "__main__":
