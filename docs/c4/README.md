@@ -95,3 +95,17 @@ python3 infra/scripts/serve-docs.py \
 - Browser clients sign in at `POST /login` (zero-JS CSRF-protected HTML form, per-IP brute-force rate limit of 5 failures/60s, `__Host-bidpulse_docs_session` `HttpOnly; Secure; SameSite=Strict` cookie).
 - Programmatic/CLI clients may also authenticate with `Authorization: Basic ...`.
 - Only `GET /healthz`, `GET /static/style.css`, and `/login` are accessible without authentication when auth is active.
+
+### Deploying on Coolify
+
+`docker-compose.coolify.yml` packages the full BidPulse stack together with the dedicated `docs` container (`infra/docker/Dockerfile.docs`) for TLS-terminating reverse proxies (Traefik in Coolify).
+
+1. Generate a Docker Compose / Coolify-safe `scrypt:` hash (avoids `$` variable interpolation):
+
+```bash
+python3 infra/scripts/serve-docs.py --hash-password --format colon
+```
+
+2. Set `DOCS_AUTH_USER` and `DOCS_AUTH_PASSWORD_HASH` in Coolify's Environment Variables alongside `ALLOWED_ORIGINS` and `NEXT_PUBLIC_REALTIME_WS_URL`, then pick one URL layout:
+   - **Dedicated subdomain (`https://docs.yourdomain.com`):** leave `DOCS_BASE_PATH` empty and assign `https://docs.yourdomain.com:8088` to the `docs` service.
+   - **Same-site path (`https://bidpulse.yourdomain.com/docs`):** set `DOCS_BASE_PATH=/docs` and assign `https://bidpulse.yourdomain.com/docs:8088` (do **not** strip the `/docs` prefix in Traefik).

@@ -1,0 +1,20 @@
+# syntax=docker/dockerfile:1
+
+FROM python:3.12-alpine
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+RUN addgroup -S -g 1001 docs && \
+    adduser -S -u 1001 -G docs docs
+
+COPY --chown=docs:docs infra/scripts/serve-docs.py /app/infra/scripts/serve-docs.py
+COPY --chown=docs:docs docs /app/docs
+
+USER docs:docs
+EXPOSE 8088
+
+ENTRYPOINT ["python3", "-B", "/app/infra/scripts/serve-docs.py"]
+CMD ["--host", "0.0.0.0", "--port", "8088", "--allow-non-loopback", "--behind-tls-proxy"]
