@@ -1,0 +1,379 @@
+# Coolify production-edge Docker Compose stack for BidPulse.
+# No hardcoded container_name or host ports: Coolify's Traefik proxy routes TLS/WSS to:
+#   - web:3000            (e.g. https://bidpulse.yourdomain.com)
+#   - realtime-elixir:4000 (e.g. https://ws.yourdomain.com)
+#   - docs:8088           (e.g. https://docs.yourdomain.com or https://bidpulse.yourdomain.com/docs with DOCS_BASE_PATH=/docs)
+
+services:
+  postgres:
+    image: postgres:16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    cap_add:
+      - "CHOWN"
+      - "DAC_OVERRIDE"
+      - "FOWNER"
+      - "SETGID"
+      - "SETUID"
+    read_only: true
+    pids_limit: 512
+    mem_limit: 512m
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-bidpulse}
+      POSTGRES_USER: ${POSTGRES_USER:-bidpulse_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+    expose:
+      - "5432"
+    volumes:
+      - bidpulse_pgdata:/var/lib/postgresql/data
+    networks:
+      - db_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    image: postgres:16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    depends_on:
+      postgres:
+        condition: service_healthy
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 128
+    mem_limit: 256m
+    tmpfs:
+      - /tmp
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-bidpulse_owner}
+      PGDATABASE: ${POSTGRES_DB:-bidpulse}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      PGSSLMODE: ${PGSSLMODE:-disable}
+      BIDPULSE_APP_DB_PASSWORD: ${BIDPULSE_APP_DB_PASSWORD:?BIDPULSE_APP_DB_PASSWORD must be set}
+      MIGRATIONS_DIR: /migrations
+    volumes:
+      - ./infra/migrations:/migrations:ro
+      - ./infra/scripts/run-migrations.sh:/run-migrations.sh:ro
+    entrypoint: ["/bin/sh", "/run-migrations.sh"]
+    networks:
+      - db_net
+    restart: "no"
+
+  redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    user: "redis:redis"
+    restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 256
+    mem_limit: 256m
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+    entrypoint:
+      - "/bin/sh"
+      - "-ec"
+      - "umask 077 && printf 'dir /data\\nappendonly yes\\nrequirepass %s\\n' \"$$REDIS_PASSWORD\" > /tmp/redis.conf && exec redis-server /tmp/redis.conf"
+    expose:
+      - "6379"
+    volumes:
+      - bidpulse_redisdata:/data
+    networks:
+      - rpc_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:v1.20@sha256:7eef0f38dbc85e4e264f2edf5d70fbb694826791e05cb2cae4fc9e3282f968f5
+    restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 128
+    mem_limit: 128m
+    tmpfs:
+      - /tmp
+    expose:
+      - "1025"
+      - "8025"
+    networks:
+      - db_net
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  core-go:
+    build:
+      context: .
+      dockerfile: services/core-go/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 256
+    mem_limit: 512m
+    tmpfs:
+      - /tmp
+    environment:
+      # Keep APP_ENV=development for single-host internal Docker networks unless you mount internal TLS/mTLS certs
+      # required by APP_ENV=production (PostgreSQL TLS, REDIS_TLS_ENABLED=true, GRPC_TLS_*_FILE).
+      APP_ENV: ${APP_ENV:-development}
+      HTTP_ADDR: 0.0.0.0:8080
+      GRPC_ADDR: 0.0.0.0:9090
+      METRICS_ADDR: 0.0.0.0:9100
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: bidpulse_app
+      PGDATABASE: ${POSTGRES_DB:-bidpulse}
+      PGPASSWORD: ${BIDPULSE_APP_DB_PASSWORD:?BIDPULSE_APP_DB_PASSWORD must be set}
+      PGSSLMODE: ${PGSSLMODE:-disable}
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+      REDIS_TLS_ENABLED: ${REDIS_TLS_ENABLED:-false}
+      GRPC_AUTH_TOKEN: ${GRPC_AUTH_TOKEN:?GRPC_AUTH_TOKEN must be set}
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_FROM: ${SMTP_FROM:-noreply@bidpulse.local}
+      BOT_FLEET_URL: http://bot-fleet:8090
+      BOT_FLEET_TOKEN: ${BOT_FLEET_TOKEN:?BOT_FLEET_TOKEN must be set}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?ALLOWED_ORIGINS must be set}
+      SESSION_HASH_PEPPER: ${SESSION_HASH_PEPPER:?SESSION_HASH_PEPPER must be set}
+      WEBHOOK_ENCRYPTION_KEY: ${WEBHOOK_ENCRYPTION_KEY:?WEBHOOK_ENCRYPTION_KEY must be set}
+      INITIAL_VIRTUAL_BALANCE_CENTS: ${INITIAL_VIRTUAL_BALANCE_CENTS:-1000000}
+      AUCTION_RETENTION_TTL: ${AUCTION_RETENTION_TTL:-15m}
+      AUCTION_CLEANUP_INTERVAL: ${AUCTION_CLEANUP_INTERVAL:-1m}
+    expose:
+      - "8080"
+      - "9090"
+      - "9100"
+    networks:
+      - edge_net
+      - rpc_net
+      - db_net
+      - obs_net
+    healthcheck:
+      test: ["CMD", "/app/core-go", "-healthcheck", "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  realtime-elixir:
+    build:
+      context: .
+      dockerfile: services/realtime-elixir/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      core-go:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 512
+    mem_limit: 512m
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      HTTP_HOST: 0.0.0.0
+      HTTP_PORT: "4000"
+      RELEASE_TMP: /tmp
+      CORE_GRPC_ADDR: core-go:9090
+      GRPC_AUTH_TOKEN: ${GRPC_AUTH_TOKEN:?GRPC_AUTH_TOKEN must be set}
+      CORE_GRPC_TLS: ${CORE_GRPC_TLS:-false}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+      REDIS_SSL: ${REDIS_SSL:-false}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?ALLOWED_ORIGINS must be set}
+      SECRET_KEY_BASE: ${SECRET_KEY_BASE:?SECRET_KEY_BASE must be set}
+    expose:
+      - "4000"
+    networks:
+      - edge_net
+      - rpc_net
+      - obs_net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  bot-fleet:
+    build:
+      context: .
+      dockerfile: services/bot-fleet/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      core-go:
+        condition: service_healthy
+      realtime-elixir:
+        condition: service_healthy
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 256
+    mem_limit: 256m
+    tmpfs:
+      - /tmp
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      CORE_API_URL: http://core-go:8080
+      REALTIME_WS_URL: ws://realtime-elixir:4000/socket/websocket
+      CONTROL_ADDR: 0.0.0.0:8090
+      METRICS_ADDR: 0.0.0.0:9102
+      BOT_FLEET_TOKEN: ${BOT_FLEET_TOKEN:?BOT_FLEET_TOKEN must be set}
+      DEMO_ADMIN_EMAIL: ${DEMO_ADMIN_EMAIL:-admin@bidpulse.local}
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-}
+    expose:
+      - "8090"
+      - "9102"
+    networks:
+      - edge_net
+      - obs_net
+    healthcheck:
+      test: ["CMD", "/app/bot-fleet", "-healthcheck", "http://127.0.0.1:8090/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_REALTIME_WS_URL: ${NEXT_PUBLIC_REALTIME_WS_URL:?NEXT_PUBLIC_REALTIME_WS_URL must be set}
+    restart: unless-stopped
+    depends_on:
+      core-go:
+        condition: service_healthy
+      realtime-elixir:
+        condition: service_healthy
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 256
+    mem_limit: 512m
+    tmpfs:
+      - /tmp:mode=1777
+      - /app/.next/cache:uid=1001,gid=1001,mode=0755
+    environment:
+      CORE_API_URL: http://core-go:8080
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?ALLOWED_ORIGINS must be set}
+      NEXT_PUBLIC_REALTIME_WS_URL: ${NEXT_PUBLIC_REALTIME_WS_URL:?NEXT_PUBLIC_REALTIME_WS_URL must be set}
+    expose:
+      - "3000"
+    networks:
+      - edge_net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  docs:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.docs
+    restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 128
+    mem_limit: 256m
+    tmpfs:
+      - /tmp
+    environment:
+      DOCS_AUTH_USER: ${DOCS_AUTH_USER:?DOCS_AUTH_USER must be set}
+      DOCS_AUTH_PASSWORD_HASH: ${DOCS_AUTH_PASSWORD_HASH:-}
+      DOCS_AUTH_PASSWORD: ${DOCS_AUTH_PASSWORD:-}
+      DOCS_BASE_PATH: ${DOCS_BASE_PATH:-}
+    expose:
+      - "8088"
+    networks:
+      - edge_net
+    healthcheck:
+      test: ["CMD", "python3", "-B", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8088/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  prometheus:
+    image: prom/prometheus:v2.54.1@sha256:f6639335d34a77d9d9db382b92eeb7fc00934be8eae81dbc03b31cfe90411a94
+    restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 256
+    mem_limit: 512m
+    tmpfs:
+      - /tmp
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+    expose:
+      - "9090"
+    volumes:
+      - ./infra/prometheus/prometheus.docker.yml:/etc/prometheus/prometheus.yml:ro
+      - bidpulse_promdata:/prometheus
+    networks:
+      - obs_net
+
+networks:
+  edge_net:
+    driver: bridge
+  rpc_net:
+    driver: bridge
+    internal: true
+  db_net:
+    driver: bridge
+    internal: true
+  obs_net:
+    driver: bridge
+    internal: true
+
+volumes:
+  bidpulse_pgdata:
+  bidpulse_redisdata:
+  bidpulse_promdata:
