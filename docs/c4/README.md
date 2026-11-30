@@ -49,7 +49,49 @@ Open `http://127.0.0.1:8088/` in your browser.
 - **Local Development (`127.0.0.1` loopback): YES — Safe.**
   - `infra/scripts/serve-docs.py` defaults to `127.0.0.1` and **refuses non-loopback addresses** unless `--allow-non-loopback` is explicitly supplied.
   - All file reads are confined strictly inside `docs/` via canonical `Path.resolve().is_relative_to(...)` traversal checks, blocking dotfiles and symlinks outside `docs/`.
-  - Markdown rendering escapes all HTML (`html.escape`) and serves static SVGs with `Content-Security-Policy: default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self'; object-src 'none'; frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store`.
+  - Markdown rendering escapes all HTML (`html.escape`) and serves static SVGs with `Content-Security-Policy: default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store` (plus HSTS when TLS is enabled).
   - The documentation itself contains zero credentials, private keys, tokens, or PII.
-- **Public Internet / Production Exposure (unauthenticated): NOT RECOMMENDED.**
-  - Do **not** bind this preview server to `0.0.0.0` or expose internal architecture docs (topology, port maps, container internals, security controls) unauthenticated on the public internet. For shared team previews, terminate TLS and gate behind SSO/VPN (e.g., Tailscale, GitHub Enterprise, or an authenticated static gateway).
+- **Public Internet Exposure (unauthenticated): BLOCKED (Fail-Closed).**
+  - Non-loopback bindings exit with code `2` unless `--allow-non-loopback`, separate authentication credentials (`DOCS_AUTH_USER` + `DOCS_AUTH_PASSWORD_HASH` or `DOCS_AUTH_PASSWORD`), **and** either direct TLS (`--tls-cert` / `--tls-key`) or `--behind-tls-proxy` are configured.
+
+### Serving on the Internet with Separate Credentials
+
+`infra/scripts/serve-docs.py` uses dedicated credentials (`DOCS_AUTH_USER`, `DOCS_AUTH_PASSWORD_HASH` / `DOCS_AUTH_PASSWORD`) completely independent from `DEMO_ADMIN_PASSWORD` and platform Postgres/Redis secrets.
+
+1. Generate a salted `scrypt` password hash interactively (minimum 12 characters):
+
+```bash
+python3 infra/scripts/serve-docs.py --hash-password
+```
+
+2. Export separate docs credentials (never reuse `DEMO_ADMIN_PASSWORD`):
+
+```bash
+export DOCS_AUTH_USER="docs-reviewer"
+export DOCS_AUTH_PASSWORD_HASH="scrypt$16384$8$1$<base64-salt>$<base64-digest>"
+```
+
+3. Start with **direct TLS** (TLS 1.2+):
+
+```bash
+python3 infra/scripts/serve-docs.py \
+  --host 0.0.0.0 \
+  --port 8443 \
+  --allow-non-loopback \
+  --tls-cert /path/to/fullchain.pem \
+  --tls-key /path/to/privkey.pem
+```
+
+Or run behind a **TLS-terminating reverse proxy** (such as Caddy or Nginx terminating HTTPS on `443` and forwarding to loopback or an internal interface):
+
+```bash
+python3 infra/scripts/serve-docs.py \
+  --host 127.0.0.1 \
+  --port 8088 \
+  --require-auth \
+  --behind-tls-proxy
+```
+
+- Browser clients sign in at `POST /login` (zero-JS CSRF-protected HTML form, per-IP brute-force rate limit of 5 failures/60s, `__Host-bidpulse_docs_session` `HttpOnly; Secure; SameSite=Strict` cookie).
+- Programmatic/CLI clients may also authenticate with `Authorization: Basic ...`.
+- Only `GET /healthz`, `GET /static/style.css`, and `/login` are accessible without authentication when auth is active.
