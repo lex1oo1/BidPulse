@@ -91,12 +91,21 @@ export function AuctionLobby() {
       });
     });
 
+    const offDeleted = sharedSocket.on("lobby:auctions", "auction_deleted", (payload) => {
+      const auctionId = String(payload.auction_id ?? "");
+      if (!auctionId) {
+        return;
+      }
+      setAuctions((prev) => prev.filter((a) => a.id !== auctionId));
+    });
+
     void sharedSocket.join("lobby:auctions").catch(() => {
       // Realtime updates activate once WebSocket connection establishes.
     });
 
     return () => {
       off();
+      offDeleted();
       sharedSocket.leave("lobby:auctions");
     };
   }, [user, loadAuctions]);
