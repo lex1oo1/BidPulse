@@ -1,0 +1,86 @@
+syntax = "proto3";
+
+package bidpulse.v1;
+
+option go_package = "github.com/bidpulse/bidpulse/contracts/gen/go/bidpulse/v1;bidpulsev1";
+
+import "bidpulse/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+message EventEnvelope {
+  string schema_version = 1;
+  string event_id = 2;
+  string event_type = 3;
+  string trace_id = 4;
+  google.protobuf.Timestamp occurred_at = 5;
+  oneof payload {
+    BidAcceptedEvent bid_accepted = 10;
+    AuctionExtendedEvent auction_extended = 11;
+    AuctionStatusChangedEvent auction_status_changed = 12;
+    AuctionSettledEvent auction_settled = 13;
+    UserNotificationEvent user_notification = 14;
+  }
+}
+
+message BidAcceptedEvent {
+  string auction_id = 1;
+  string bid_id = 2;
+  string bidder_id = 3;
+  string bidder_display_name = 4;
+  int64 amount_cents = 5;
+  int64 min_next_bid_cents = 6;
+  int32 bid_count = 7;
+  google.protobuf.Timestamp ends_at = 8;
+  bool extended = 9;
+  int32 extension_count = 10;
+  int64 version = 11;
+  google.protobuf.Timestamp server_time = 12;
+}
+
+message AuctionExtendedEvent {
+  string auction_id = 1;
+  string trigger_bid_id = 2;
+  google.protobuf.Timestamp previous_ends_at = 3;
+  google.protobuf.Timestamp new_ends_at = 4;
+  int32 extended_by_seconds = 5;
+  int32 extension_count = 6;
+  int32 max_extensions = 7;
+  int64 version = 8;
+  google.protobuf.Timestamp server_time = 9;
+}
+
+message AuctionStatusChangedEvent {
+  string auction_id = 1;
+  AuctionStatus previous_status = 2;
+  AuctionStatus new_status = 3;
+  int64 current_price_cents = 4;
+  int32 bid_count = 5;
+  google.protobuf.Timestamp ends_at = 6;
+  int64 version = 7;
+}
+
+message AuctionSettledEvent {
+  string auction_id = 1;
+  AuctionStatus status = 2;
+  string winner_id = 3;
+  string winner_display_name = 4;
+  int64 final_price_cents = 5;
+  int32 total_bids = 6;
+  google.protobuf.Timestamp settled_at = 7;
+  int64 version = 8;
+}
+
+message UserNotificationEvent {
+  string notification_id = 1;
+  string user_id = 2;
+  string auction_id = 3;
+  NotificationType type = 4;
+  string title = 5;
+  string body = 6;
+  int64 escrow_released_cents = 7;
+  int64 current_price_cents = 8;
+  int64 final_price_cents = 9;
+  int32 seconds_remaining = 10;
+  int32 unread_count = 11;
+  google.protobuf.Timestamp created_at = 12;
+}

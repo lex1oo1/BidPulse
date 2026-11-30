@@ -55,4 +55,64 @@ We are building a **production-ready**, real-time auction platform using a polyg
   - Subscribe to user-targeted notification events from PubSub/NATS and push real-time alerts to all active sessions of that user, regardless of which auction room they are currently viewing.
 - **Web UI (`apps/web`):**
   - Display real-time toast notifications and a persistent Notification Center (bell icon with unread counter).
+
+  ---
+  # LEVEL 2: Core Service (`services/core-go`)
+**Objective:** Implement the production-grade Go Core Service strictly adhering to Level 1 contracts and isolation boundaries.
+
+**Requirements:**
+- **Isolation:** Independent `go.mod` inside `services/core-go`. Consume generated Protobuf code from `contracts/gen/go`.
+- **Architecture:** Clean Architecture (`cmd/`, `internal/transport`, `internal/service`, `internal/repository`, `internal/domain`).
+- **Database Layer:** Use `pgx/v5` (and `sqlc` or clean parameterized queries). Handle concurrent bids atomically using `SELECT ... FOR UPDATE` transactions and idempotency keys to guarantee zero double-spends or lost updates.
+- **Escrow / Balance Logic:** Atomically hold funds on a winning bid and release funds to the outbid user within the same transaction.
+- **API & Transport:** gRPC server for Elixir communication + REST API (or gRPC-Gateway) for Admin operations, with input validation, middleware (logging, recovery, rate limiting), and graceful shutdown.
+- **Testing & Docs:** Unit tests and concurrent integration tests proving race-condition safety under `go test -race ./...`. Update `services/core-go/AGENTS.md` with exact build/test commands and invariants.
+
+---
+# LEVEL 3: Realtime Engine (`services/realtime-elixir`)
+**Objective:** Implement the fault-tolerant real-time layer using Elixir/OTP in complete isolation.
+
+**Requirements:**
+- **Isolation:** Independent `mix.exs` inside `services/realtime-elixir`. Consume generated Protobuf definitions from `contracts/gen/elixir`. No direct access to Go's PostgreSQL tables—all state mutations go through Go Core gRPC.
+- **OTP Supervision Tree:** Use `DynamicSupervisor` + `Registry` to spawn an isolated `GenServer` per active auction.
+- **Crash Recovery:** If an auction `GenServer` crashes, it must automatically restart and hydrate its latest state (current highest bid, remaining time) from the Go Core Service.
+- **Timer & Anti-Sniping:** Manage accurate server-side countdown timers inside the `GenServer`, broadcasting timer extensions when anti-sniping triggers, and executing settlement via gRPC when time expires.
+- **WebSockets & Presence:** Phoenix Channels for client connections (with token auth and rate limiting) and Phoenix Presence to broadcast live viewer/bidder counts per auction room.
+- **Testing & Docs:** ExUnit tests covering `GenServer` state transitions, anti-sniping extensions, and channel broadcasts. Update `services/realtime-elixir/AGENTS.md`.
+
+---
+# LEVEL 4: Admin Panel & Client UI (`apps/web`)
+**Objective:** Build clean, responsive, real-time web interfaces using `[Phoenix LiveView / Next.js + TypeScript]`.
+
+**Requirements:**
+1. **Isolation:** Independent workspace/manifest inside `apps/web`. Strictly typed against `contracts/` schemas.
+2. **Client Application:**
+   - Live auction lobby with real-time status updates.
+   - Auction room view: live countdown timer (synced with server), real-time bid feed, active participants counter (Presence), user balance/escrow display, and quick-bid buttons with optimistic UI feedback and error handling.
+3. **Admin Panel (Protected by Auth/RBAC):**
+   - Full CRUD for auctions (create, schedule, force-start, force-stop/cancel).
+   - Live operational dashboard: active rooms, WebSocket connection counts, and real-time event stream.
+   - **Demo Mode Control Panel:** Start/Stop emulation, configure number of concurrent auctions (`N`), number of bot clients (`M`), and bidding intensity/speed.
+4. **Docs:** Update `apps/web/AGENTS.md` with component conventions and API client rules.
+
+---
+# LEVEL 5: Demo Mode (`services/bot-fleet`) & Production DevOps
+**Objective:** Implement the isolated real-time load/demo emulator and containerize the entire stack.
+
+**Requirements:**
+- **Bot Fleet Service (`services/bot-fleet`, Go):**
+  - Independent `go.mod`. Interacts with the platform **strictly as an external client** via public REST/WebSocket APIs (no direct DB or internal gRPC shortcuts).
+  - Triggered via the Admin Panel or a startup flag.
+  - Automatically seeds `N` diverse auctions with varying starting prices and durations.
+  - Spawns `M` concurrent bot workers (goroutines), each opening a **real WebSocket connection** to the Elixir server.
+  - Implements distinct behavioral strategies:
+    - *Aggressive:* Bids immediately when outbid.
+    - *Sniper:* Waits until the final seconds to trigger anti-sniping.
+    - *Conservative:* Bids incrementally up to a randomized secret max budget.
+  - Reacts dynamically to both other bots and real human users in real time.
+  - Cleanly disconnects all WebSockets and halts goroutines when Demo Mode is stopped.
+- **Containerization & DX:**
+  - Independent multi-stage `Dockerfile`s per service (minimal images, non-root users, scoped build contexts).
+  - `docker-compose.yml` bringing up PostgreSQL, Redis, Go Core, Elixir Realtime, UI, and Bot Fleet with a single command (`docker compose up --build`), complete with `healthcheck`s and automated DB migrations.
+  - Root `Makefile` with targets (`proto`, `migrate`, `test-all`, `lint`, `up`, `down`) and a concise `README.md` with architecture overview, local URLs, and onboarding steps for both humans and AI agents.
   

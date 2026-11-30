@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bidpulse.dev/schemas/ws/v1/server-bid-accepted.schema.json",
+  "title": "Server Bid Accepted Event v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "auction_id",
+    "bid_id",
+    "bidder_id",
+    "bidder_display_name",
+    "amount_cents",
+    "min_next_bid_cents",
+    "bid_count",
+    "ends_at",
+    "extended",
+    "extension_count",
+    "version",
+    "server_time"
+  ],
+  "properties": {
+    "auction_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "bid_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "bidder_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "bidder_display_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "amount_cents": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "min_next_bid_cents": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "bid_count": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "ends_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "extended": {
+      "type": "boolean"
+    },
+    "extension_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "server_time": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

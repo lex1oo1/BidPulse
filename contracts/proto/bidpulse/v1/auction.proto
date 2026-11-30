@@ -1,0 +1,130 @@
+syntax = "proto3";
+
+package bidpulse.v1;
+
+option go_package = "github.com/bidpulse/bidpulse/contracts/gen/go/bidpulse/v1;bidpulsev1";
+
+import "bidpulse/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+service AuctionService {
+  rpc GetAuctionState(GetAuctionStateRequest) returns (GetAuctionStateResponse);
+  rpc ListActiveAuctions(ListActiveAuctionsRequest) returns (ListActiveAuctionsResponse);
+  rpc PlaceBid(PlaceBidRequest) returns (PlaceBidResponse);
+  rpc SettleAuction(SettleAuctionRequest) returns (SettleAuctionResponse);
+  rpc NotifyEndingSoon(NotifyEndingSoonRequest) returns (NotifyEndingSoonResponse);
+  rpc VerifySession(VerifySessionRequest) returns (VerifySessionResponse);
+}
+
+message AuctionSnapshot {
+  string auction_id = 1;
+  string seller_id = 2;
+  string title = 3;
+  string currency = 4;
+  AuctionStatus status = 5;
+  int64 starting_price_cents = 6;
+  int64 min_increment_cents = 7;
+  int64 current_price_cents = 8;
+  int64 min_next_bid_cents = 9;
+  int32 bid_count = 10;
+  string current_high_bid_id = 11;
+  string current_high_bidder_id = 12;
+  string current_high_bidder_display_name = 13;
+  google.protobuf.Timestamp starts_at = 14;
+  google.protobuf.Timestamp original_ends_at = 15;
+  google.protobuf.Timestamp ends_at = 16;
+  AntiSnipeConfig anti_snipe = 17;
+  int64 version = 18;
+  google.protobuf.Timestamp server_time = 19;
+}
+
+message GetAuctionStateRequest {
+  string auction_id = 1;
+  RequestContext context = 2;
+}
+
+message GetAuctionStateResponse {
+  AuctionSnapshot auction = 1;
+}
+
+message ListActiveAuctionsRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+  RequestContext context = 3;
+}
+
+message ListActiveAuctionsResponse {
+  repeated AuctionSnapshot auctions = 1;
+  string next_page_token = 2;
+  google.protobuf.Timestamp server_time = 3;
+}
+
+message PlaceBidRequest {
+  string auction_id = 1;
+  string bidder_id = 2;
+  int64 amount_cents = 3;
+  string idempotency_key = 4;
+  RequestContext context = 5;
+}
+
+message PlaceBidResponse {
+  bool accepted = 1;
+  BidRejectionReason rejection_reason = 2;
+  string message = 3;
+  string bid_id = 4;
+  string auction_id = 5;
+  int64 amount_cents = 6;
+  int64 current_price_cents = 7;
+  int64 min_next_bid_cents = 8;
+  int32 bid_count = 9;
+  google.protobuf.Timestamp ends_at = 10;
+  bool extended = 11;
+  int32 extension_count = 12;
+  string previous_high_bidder_id = 13;
+  int64 released_escrow_cents = 14;
+  int64 version = 15;
+  google.protobuf.Timestamp server_time = 16;
+}
+
+message SettleAuctionRequest {
+  string auction_id = 1;
+  string idempotency_key = 2;
+  RequestContext context = 3;
+}
+
+message SettleAuctionResponse {
+  string auction_id = 1;
+  AuctionStatus status = 2;
+  string winner_id = 3;
+  string winner_display_name = 4;
+  int64 final_price_cents = 5;
+  int32 total_bids = 6;
+  int32 active_bidder_count = 7;
+  google.protobuf.Timestamp settled_at = 8;
+  int64 version = 9;
+}
+
+message NotifyEndingSoonRequest {
+  string auction_id = 1;
+  int32 seconds_remaining = 2;
+  RequestContext context = 3;
+}
+
+message NotifyEndingSoonResponse {
+  string auction_id = 1;
+  bool already_notified = 2;
+  int32 notified_count = 3;
+}
+
+message VerifySessionRequest {
+  string ws_ticket = 1;
+  RequestContext context = 2;
+}
+
+message VerifySessionResponse {
+  bool valid = 1;
+  string user_id = 2;
+  string role = 3;
+  string display_name = 4;
+  google.protobuf.Timestamp expires_at = 5;
+}

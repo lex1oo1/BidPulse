@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" width="1200" height="720" role="img" aria-labelledby="title desc">
+  <title id="title">BidPulse UML Class &amp; Module Diagram</title>
+  <desc id="desc">UML class diagram covering Auction, Wallet, WalletLedgerEntry, IdempotencyKey, AuctionService, BiddingEngine interface, and ElixirAuctionServer.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8" />
+    </marker>
+    <marker id="diamond" viewBox="0 0 14 10" refX="1" refY="5" markerWidth="10" markerHeight="8" orient="auto">
+      <path d="M 0 5 L 7 1 L 14 5 L 7 9 z" fill="#38bdf8" />
+    </marker>
+  </defs>
+
+  <rect width="1200" height="720" rx="12" fill="#0f172a" />
+  <text x="34" y="40" fill="#f8fafc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="22" font-weight="700">UML Class &amp; Actor Diagram — Core Domain &amp; OTP State Machine</text>
+  <text x="34" y="62" fill="#94a3b8" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13">Authoritative Go Entities (`core-go/internal/domain`), Repository Interface (`BiddingEngine`), and Elixir GenServer (`AuctionServer`)</text>
+
+  <!-- Auction Class -->
+  <rect x="34" y="92" width="290" height="292" rx="8" fill="#1e293b" stroke="#38bdf8" stroke-width="2" />
+  <rect x="34" y="92" width="290" height="36" rx="8" fill="#0c4a6e" />
+  <text x="179" y="116" text-anchor="middle" fill="#ffffff" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700">Auction</text>
+  <line x1="34" y1="128" x2="324" y2="128" stroke="#38bdf8" stroke-width="1" />
+  <text x="46" y="148" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ id: UUID</text>
+  <text x="46" y="166" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ seller_id: UUID</text>
+  <text x="46" y="184" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ title: string</text>
+  <text x="46" y="202" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ starting_price_cents: int64</text>
+  <text x="46" y="220" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ min_increment_cents: int64</text>
+  <text x="46" y="238" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ reserve_price_cents: Optional&lt;int64&gt;</text>
+  <text x="46" y="256" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ current_price_cents: int64</text>
+  <text x="46" y="274" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ current_high_bidder_id: Optional&lt;UUID&gt;</text>
+  <text x="46" y="292" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ bid_count: int32</text>
+  <text x="46" y="310" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ status: AuctionStatus</text>
+  <text x="46" y="328" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ ends_at: Time</text>
+  <text x="46" y="346" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ extension_count: int32</text>
+  <text x="46" y="364" fill="#7dd3fc" font-family="ui-monospace, monospace" font-size="11">+ version: int64</text>
+
+  <!-- Wallet Class -->
+  <rect x="34" y="424" width="290" height="148" rx="8" fill="#1e293b" stroke="#10b981" stroke-width="2" />
+  <rect x="34" y="424" width="290" height="36" rx="8" fill="#064e3b" />
+  <text x="179" y="448" text-anchor="middle" fill="#ffffff" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700">Wallet</text>
+  <line x1="34" y1="460" x2="324" y2="460" stroke="#10b981" stroke-width="1" />
+  <text x="46" y="482" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ user_id: UUID (PK, FK)</text>
+  <text x="46" y="500" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ currency: string (ISO-4217)</text>
+  <text x="46" y="518" fill="#6ee7b7" font-family="ui-monospace, monospace" font-size="11">+ available_cents: int64 (&gt;= 0)</text>
+  <text x="46" y="536" fill="#6ee7b7" font-family="ui-monospace, monospace" font-size="11">+ locked_cents: int64 (&gt;= 0)</text>
+  <text x="46" y="554" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ version: int64</text>
+
+  <!-- WalletLedgerEntry Class -->
+  <rect x="420" y="92" width="320" height="196" rx="8" fill="#1e293b" stroke="#818cf8" stroke-width="2" />
+  <rect x="420" y="92" width="320" height="36" rx="8" fill="#312e81" />
+  <text x="580" y="116" text-anchor="middle" fill="#ffffff" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700">WalletLedgerEntry (Append-Only)</text>
+  <line x1="420" y1="128" x2="740" y2="128" stroke="#818cf8" stroke-width="1" />
+  <text x="432" y="148" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ id: UUID</text>
+  <text x="432" y="166" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ user_id: UUID</text>
+  <text x="432" y="184" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ entry_type: LedgerEntryType</text>
+  <text x="432" y="202" fill="#c7d2fe" font-family="ui-monospace, monospace" font-size="11">+ delta_available_cents: int64</text>
+  <text x="432" y="220" fill="#c7d2fe" font-family="ui-monospace, monospace" font-size="11">+ delta_locked_cents: int64</text>
+  <text x="432" y="238" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ balance_available_after: int64</text>
+  <text x="432" y="256" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ balance_locked_after: int64</text>
+  <text x="432" y="274" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ idempotency_key: string (len &gt;= 16)</text>
+
+  <!-- IdempotencyKey Class -->
+  <rect x="420" y="318" width="320" height="156" rx="8" fill="#1e293b" stroke="#f59e0b" stroke-width="2" />
+  <rect x="420" y="318" width="320" height="36" rx="8" fill="#78350f" />
+  <text x="580" y="342" text-anchor="middle" fill="#ffffff" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700">IdempotencyKey</text>
+  <line x1="420" y1="354" x2="740" y2="354" stroke="#f59e0b" stroke-width="1" />
+  <text x="432" y="376" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ scope: string (place_bid | deposit | ...)</text>
+  <text x="432" y="394" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ actor_id: UUID</text>
+  <text x="432" y="412" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ idempotency_key: string</text>
+  <text x="432" y="430" fill="#fcd34d" font-family="ui-monospace, monospace" font-size="11">+ request_hash: bytes (SHA-256)</text>
+  <text x="432" y="448" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ status: PROCESSING | COMPLETED</text>
+  <text x="432" y="466" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ response_payload: jsonb</text>
+
+  <!-- BiddingEngine Interface -->
+  <rect x="420" y="506" width="320" height="164" rx="8" fill="#1e293b" stroke="#34d399" stroke-width="2" stroke-dasharray="5,3" />
+  <rect x="420" y="506" width="320" height="44" rx="8" fill="#065f46" />
+  <text x="580" y="524" text-anchor="middle" fill="#a7f3d0" font-family="ui-monospace, monospace" font-size="10.5">&lt;&lt;interface&gt;&gt;</text>
+  <text x="580" y="542" text-anchor="middle" fill="#ffffff" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700">BiddingEngine</text>
+  <line x1="420" y1="550" x2="740" y2="550" stroke="#34d399" stroke-width="1" />
+  <text x="432" y="572" fill="#e2e8f0" font-family="ui-monospace, monospace" font-size="11">+ PlaceBidTx(ctx, PlaceBidInput)</text>
+  <text x="452" y="588" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="10.5">-&gt; (PlaceBidResult, error)</text>
+  <text x="432" y="612" fill="#e2e8f0" font-family="ui-monospace, monospace" font-size="11">+ SettleAuctionTx(ctx, id, key, trace)</text>
+  <text x="452" y="628" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="10.5">-&gt; (SettleAuctionResult, error)</text>
+  <text x="432" y="652" fill="#6ee7b7" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">Implemented by postgres.Store &amp; memory.Store</text>
+
+  <!-- AuctionService -->
+  <rect x="820" y="92" width="346" height="220" rx="8" fill="#1e293b" stroke="#10b981" stroke-width="2" />
+  <rect x="820" y="92" width="346" height="36" rx="8" fill="#065f46" />
+  <text x="993" y="116" text-anchor="middle" fill="#ffffff" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700">AuctionService (core-go/service)</text>
+  <line x1="820" y1="128" x2="1166" y2="128" stroke="#10b981" stroke-width="1" />
+  <text x="832" y="150" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">- repo: AuctionRepository</text>
+  <text x="832" y="168" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">- engine: BiddingEngine</text>
+  <text x="832" y="186" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">- metrics: Observability.Metrics</text>
+  <line x1="820" y1="200" x2="1166" y2="200" stroke="#334155" stroke-width="1" />
+  <text x="832" y="220" fill="#e2e8f0" font-family="ui-monospace, monospace" font-size="11">+ CreateAuction(ctx, input) Auction</text>
+  <text x="832" y="238" fill="#e2e8f0" font-family="ui-monospace, monospace" font-size="11">+ CancelAuction(ctx, actor, id) Auction</text>
+  <text x="832" y="256" fill="#e2e8f0" font-family="ui-monospace, monospace" font-size="11">+ PlaceBid(ctx, input) PlaceBidResult</text>
+  <text x="832" y="274" fill="#e2e8f0" font-family="ui-monospace, monospace" font-size="11">+ SettleAuction(ctx, id, key, trace)</text>
+  <text x="832" y="292" fill="#e2e8f0" font-family="ui-monospace, monospace" font-size="11">+ NotifyEndingSoon(ctx, id, sec, trace)</text>
+
+  <!-- ElixirAuctionServer -->
+  <rect x="820" y="366" width="346" height="236" rx="8" fill="#1e293b" stroke="#a78bfa" stroke-width="2" />
+  <rect x="820" y="366" width="346" height="44" rx="8" fill="#4c1d95" />
+  <text x="993" y="384" text-anchor="middle" fill="#ddd6fe" font-family="ui-monospace, monospace" font-size="10.5">&lt;&lt;GenServer :transient&gt;&gt;</text>
+  <text x="993" y="402" text-anchor="middle" fill="#ffffff" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700">ElixirAuctionServer</text>
+  <line x1="820" y1="410" x2="1166" y2="410" stroke="#a78bfa" stroke-width="1" />
+  <text x="832" y="432" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ auction_id: UUID</text>
+  <text x="832" y="450" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ snapshot: map (version guarded)</text>
+  <text x="832" y="468" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ ending_soon_ref: TimerRef</text>
+  <text x="832" y="486" fill="#cbd5e1" font-family="ui-monospace, monospace" font-size="11">+ settle_ref: TimerRef</text>
+  <line x1="820" y1="500" x2="1166" y2="500" stroke="#334155" stroke-width="1" />
+  <text x="832" y="520" fill="#e2e8f0" font-family="ui-monospace, monospace" font-size="11">+ handle_continue(:hydrate, state)</text>
+  <text x="832" y="538" fill="#e2e8f0" font-family="ui-monospace, monospace" font-size="11">+ apply_bid_accepted(id, event)</text>
+  <text x="832" y="556" fill="#e2e8f0" font-family="ui-monospace, monospace" font-size="11">+ apply_auction_settled(id, event)</text>
+  <text x="832" y="574" fill="#e2e8f0" font-family="ui-monospace, monospace" font-size="11">+ attempt_settle(state)</text>
+
+  <!-- UML Associations -->
+  <line x1="324" y1="168" x2="418" y2="168" stroke="#38bdf8" stroke-width="1.8" marker-start="url(#diamond)" marker-end="url(#arrow)" />
+  <text x="371" y="156" text-anchor="middle" fill="#7dd3fc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">1 .. 0..*</text>
+
+  <polyline points="324,496 368,496 368,220 418,220" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow)" />
+  <text x="372" y="486" text-anchor="middle" fill="#cbd5e1" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">mutates</text>
+
+  <polyline points="820,248 780,248 780,586 742,586" fill="none" stroke="#34d399" stroke-width="1.8" marker-end="url(#arrow)" />
+  <text x="780" y="420" text-anchor="middle" fill="#6ee7b7" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">delegates TX</text>
+
+  <line x1="420" y1="540" x2="326" y2="310" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="5,4" marker-end="url(#arrow)" />
+  <line x1="420" y1="564" x2="326" y2="520" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="5,4" marker-end="url(#arrow)" />
+  <line x1="580" y1="506" x2="580" y2="476" stroke="#f59e0b" stroke-width="1.4" stroke-dasharray="5,4" marker-end="url(#arrow)" />
+
+  <line x1="993" y1="366" x2="993" y2="314" stroke="#a78bfa" stroke-width="1.8" marker-end="url(#arrow)" />
+  <text x="1055" y="344" fill="#ddd6fe" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">gRPC (mTLS + Bearer)</text>
+</svg>

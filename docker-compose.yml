@@ -1,0 +1,349 @@
+services:
+  postgres:
+    image: postgres:16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    container_name: bidpulse-postgres
+    restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    cap_add:
+      - "CHOWN"
+      - "DAC_OVERRIDE"
+      - "FOWNER"
+      - "SETGID"
+      - "SETUID"
+    read_only: true
+    pids_limit: 512
+    mem_limit: 512m
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-bidpulse}
+      POSTGRES_USER: ${POSTGRES_USER:-bidpulse_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - bidpulse_pgdata:/var/lib/postgresql/data
+    networks:
+      - db_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    image: postgres:16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    container_name: bidpulse-migrate
+    depends_on:
+      postgres:
+        condition: service_healthy
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 128
+    mem_limit: 256m
+    tmpfs:
+      - /tmp
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-bidpulse_owner}
+      PGDATABASE: ${POSTGRES_DB:-bidpulse}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      PGSSLMODE: ${PGSSLMODE:-disable}
+      BIDPULSE_APP_DB_PASSWORD: ${BIDPULSE_APP_DB_PASSWORD:?BIDPULSE_APP_DB_PASSWORD must be set in .env}
+      MIGRATIONS_DIR: /migrations
+    volumes:
+      - ./infra/migrations:/migrations:ro
+      - ./infra/scripts/run-migrations.sh:/run-migrations.sh:ro
+    entrypoint: ["/bin/sh", "/run-migrations.sh"]
+    networks:
+      - db_net
+    restart: "no"
+
+  redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    container_name: bidpulse-redis
+    user: "redis:redis"
+    restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 256
+    mem_limit: 256m
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
+    entrypoint:
+      - "/bin/sh"
+      - "-ec"
+      - "umask 077 && printf 'dir /data\\nappendonly yes\\nrequirepass %s\\n' \"$$REDIS_PASSWORD\" > /tmp/redis.conf && exec redis-server /tmp/redis.conf"
+    expose:
+      - "6379"
+    volumes:
+      - bidpulse_redisdata:/data
+    networks:
+      - rpc_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:v1.20@sha256:7eef0f38dbc85e4e264f2edf5d70fbb694826791e05cb2cae4fc9e3282f968f5
+    container_name: bidpulse-mailpit
+    restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 128
+    mem_limit: 128m
+    tmpfs:
+      - /tmp
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+    networks:
+      - db_net
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  core-go:
+    build:
+      context: .
+      dockerfile: services/core-go/Dockerfile
+    container_name: bidpulse-core-go
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 256
+    mem_limit: 512m
+    tmpfs:
+      - /tmp
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      HTTP_ADDR: 0.0.0.0:8080
+      GRPC_ADDR: 0.0.0.0:9090
+      METRICS_ADDR: 0.0.0.0:9100
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: bidpulse_app
+      PGDATABASE: ${POSTGRES_DB:-bidpulse}
+      PGPASSWORD: ${BIDPULSE_APP_DB_PASSWORD:?BIDPULSE_APP_DB_PASSWORD must be set in .env}
+      PGSSLMODE: ${PGSSLMODE:-disable}
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
+      REDIS_TLS_ENABLED: ${REDIS_TLS_ENABLED:-false}
+      GRPC_AUTH_TOKEN: ${GRPC_AUTH_TOKEN:?GRPC_AUTH_TOKEN must be set in .env}
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_FROM: noreply@bidpulse.local
+      BOT_FLEET_URL: http://bot-fleet:8090
+      BOT_FLEET_TOKEN: ${BOT_FLEET_TOKEN:?BOT_FLEET_TOKEN must be set in .env}
+      ALLOWED_ORIGINS: http://127.0.0.1:3000,http://localhost:3000
+      SESSION_HASH_PEPPER: ${SESSION_HASH_PEPPER:?SESSION_HASH_PEPPER must be set in .env}
+      WEBHOOK_ENCRYPTION_KEY: ${WEBHOOK_ENCRYPTION_KEY:?WEBHOOK_ENCRYPTION_KEY must be set in .env}
+      INITIAL_VIRTUAL_BALANCE_CENTS: ${INITIAL_VIRTUAL_BALANCE_CENTS:-1000000}
+      AUCTION_RETENTION_TTL: ${AUCTION_RETENTION_TTL:-15m}
+      AUCTION_CLEANUP_INTERVAL: ${AUCTION_CLEANUP_INTERVAL:-1m}
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:9100:9100"
+    networks:
+      - edge_net
+      - rpc_net
+      - db_net
+      - obs_net
+    healthcheck:
+      test: ["CMD", "/app/core-go", "-healthcheck", "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  realtime-elixir:
+    build:
+      context: .
+      dockerfile: services/realtime-elixir/Dockerfile
+    container_name: bidpulse-realtime-elixir
+    restart: unless-stopped
+    depends_on:
+      core-go:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 512
+    mem_limit: 512m
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      HTTP_HOST: 0.0.0.0
+      HTTP_PORT: "4000"
+      RELEASE_TMP: /tmp
+      CORE_GRPC_ADDR: core-go:9090
+      GRPC_AUTH_TOKEN: ${GRPC_AUTH_TOKEN:?GRPC_AUTH_TOKEN must be set in .env}
+      CORE_GRPC_TLS: ${CORE_GRPC_TLS:-false}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in .env}
+      REDIS_SSL: ${REDIS_SSL:-false}
+      ALLOWED_ORIGINS: http://127.0.0.1:3000,http://localhost:3000
+      SECRET_KEY_BASE: ${SECRET_KEY_BASE:?SECRET_KEY_BASE must be set in .env}
+    ports:
+      - "127.0.0.1:4000:4000"
+    networks:
+      - edge_net
+      - rpc_net
+      - obs_net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  bot-fleet:
+    build:
+      context: .
+      dockerfile: services/bot-fleet/Dockerfile
+    container_name: bidpulse-bot-fleet
+    restart: unless-stopped
+    depends_on:
+      core-go:
+        condition: service_healthy
+      realtime-elixir:
+        condition: service_healthy
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 256
+    mem_limit: 256m
+    tmpfs:
+      - /tmp
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      CORE_API_URL: http://core-go:8080
+      REALTIME_WS_URL: ws://realtime-elixir:4000/socket/websocket
+      CONTROL_ADDR: 0.0.0.0:8090
+      METRICS_ADDR: 0.0.0.0:9102
+      BOT_FLEET_TOKEN: ${BOT_FLEET_TOKEN:?BOT_FLEET_TOKEN must be set in .env}
+      DEMO_ADMIN_EMAIL: ${DEMO_ADMIN_EMAIL:-admin@bidpulse.local}
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-}
+    ports:
+      - "127.0.0.1:8090:8090"
+      - "127.0.0.1:9102:9102"
+    networks:
+      - edge_net
+      - obs_net
+    healthcheck:
+      test: ["CMD", "/app/bot-fleet", "-healthcheck", "http://127.0.0.1:8090/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_REALTIME_WS_URL: ws://127.0.0.1:4000/socket/websocket
+    container_name: bidpulse-web
+    restart: unless-stopped
+    depends_on:
+      core-go:
+        condition: service_healthy
+      realtime-elixir:
+        condition: service_healthy
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 256
+    mem_limit: 512m
+    tmpfs:
+      - /tmp:mode=1777
+      - /app/.next/cache:uid=1001,gid=1001,mode=0755
+    environment:
+      CORE_API_URL: http://core-go:8080
+      NEXT_PUBLIC_REALTIME_WS_URL: ws://127.0.0.1:4000/socket/websocket
+    ports:
+      - "127.0.0.1:3000:3000"
+    networks:
+      - edge_net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  prometheus:
+    image: prom/prometheus:v2.54.1@sha256:f6639335d34a77d9d9db382b92eeb7fc00934be8eae81dbc03b31cfe90411a94
+    container_name: bidpulse-prometheus
+    restart: unless-stopped
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    read_only: true
+    pids_limit: 256
+    mem_limit: 512m
+    tmpfs:
+      - /tmp
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./infra/prometheus/prometheus.docker.yml:/etc/prometheus/prometheus.yml:ro
+      - bidpulse_promdata:/prometheus
+    networks:
+      - obs_net
+
+networks:
+  edge_net:
+    driver: bridge
+  rpc_net:
+    driver: bridge
+    internal: true
+  db_net:
+    driver: bridge
+    internal: true
+  obs_net:
+    driver: bridge
+    internal: true
+
+volumes:
+  bidpulse_pgdata:
+  bidpulse_redisdata:
+  bidpulse_promdata:

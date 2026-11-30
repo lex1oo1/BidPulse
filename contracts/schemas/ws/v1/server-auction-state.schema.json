@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bidpulse.dev/schemas/ws/v1/server-auction-state.schema.json",
+  "title": "Server Auction State Snapshot v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "auction_id",
+    "title",
+    "status",
+    "currency",
+    "current_price_cents",
+    "min_next_bid_cents",
+    "bid_count",
+    "current_high_bidder_id",
+    "current_high_bidder_display_name",
+    "ends_at",
+    "server_time",
+    "anti_snipe",
+    "presence_count",
+    "version"
+  ],
+  "properties": {
+    "auction_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "DRAFT",
+        "SCHEDULED",
+        "ACTIVE",
+        "SETTLING",
+        "SETTLED",
+        "NO_BIDS",
+        "CANCELLED"
+      ]
+    },
+    "currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$"
+    },
+    "current_price_cents": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "min_next_bid_cents": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "bid_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "current_high_bidder_id": {
+      "type": ["string", "null"],
+      "format": "uuid"
+    },
+    "current_high_bidder_display_name": {
+      "type": ["string", "null"],
+      "maxLength": 80
+    },
+    "ends_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "server_time": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "anti_snipe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "window_seconds",
+        "extend_seconds",
+        "max_extensions",
+        "extension_count"
+      ],
+      "properties": {
+        "window_seconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "extend_seconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_extensions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "extension_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "presence_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}

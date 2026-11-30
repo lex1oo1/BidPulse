@@ -1,0 +1,54 @@
+syntax = "proto3";
+
+package bidpulse.v1;
+
+option go_package = "github.com/bidpulse/bidpulse/contracts/gen/go/bidpulse/v1;bidpulsev1";
+
+message Money {
+  int64 amount_cents = 1;
+  string currency = 2;
+}
+
+enum AuctionStatus {
+  AUCTION_STATUS_UNSPECIFIED = 0;
+  AUCTION_STATUS_DRAFT = 1;
+  AUCTION_STATUS_SCHEDULED = 2;
+  AUCTION_STATUS_ACTIVE = 3;
+  AUCTION_STATUS_SETTLING = 4;
+  AUCTION_STATUS_SETTLED = 5;
+  AUCTION_STATUS_NO_BIDS = 6;
+  AUCTION_STATUS_CANCELLED = 7;
+}
+
+enum BidRejectionReason {
+  BID_REJECTION_REASON_UNSPECIFIED = 0;
+  BID_REJECTION_REASON_AUCTION_NOT_FOUND = 1;
+  BID_REJECTION_REASON_AUCTION_NOT_ACTIVE = 2;
+  BID_REJECTION_REASON_AUCTION_ENDED = 3;
+  BID_REJECTION_REASON_BID_TOO_LOW = 4;
+  BID_REJECTION_REASON_INSUFFICIENT_FUNDS = 5;
+  BID_REJECTION_REASON_SELLER_CANNOT_BID = 6;
+  BID_REJECTION_REASON_ALREADY_HIGHEST_BIDDER = 7;
+  BID_REJECTION_REASON_IDEMPOTENCY_CONFLICT = 8;
+  BID_REJECTION_REASON_RATE_LIMITED = 9;
+}
+
+enum NotificationType {
+  NOTIFICATION_TYPE_UNSPECIFIED = 0;
+  NOTIFICATION_TYPE_OUTBID = 1;
+  NOTIFICATION_TYPE_AUCTION_WON = 2;
+  NOTIFICATION_TYPE_AUCTION_LOST = 3;
+  NOTIFICATION_TYPE_AUCTION_ENDING_SOON = 4;
+}
+
+message AntiSnipeConfig {
+  int32 window_seconds = 1;
+  int32 extend_seconds = 2;
+  int32 max_extensions = 3;
+  int32 extension_count = 4;
+}
+
+message RequestContext {
+  string trace_id = 1;
+  string request_id = 2;
+}
