@@ -51,6 +51,16 @@ defmodule RealtimeElixir.PubSub.RedisSubscriber do
           AuctionServer.apply_auction_settled(auction_id, payload)
           :ok
 
+        "auction_deleted" ->
+          RealtimeElixirWeb.Endpoint.broadcast(
+            "auction:#{auction_id}",
+            "auction_deleted",
+            payload
+          )
+
+          _ = AuctionSupervisor.stop_auction(auction_id)
+          :ok
+
         _ ->
           :ok
       end
@@ -62,6 +72,14 @@ defmodule RealtimeElixir.PubSub.RedisSubscriber do
 
   defp dispatch_envelope("bidpulse:auction:" <> _auction_id, _envelope) do
     {:error, :invalid_payload}
+  end
+
+  defp dispatch_envelope("bidpulse:lobby", %{
+         "event_type" => "auction_deleted",
+         "payload" => payload
+       })
+       when is_map(payload) do
+    RealtimeElixirWeb.Endpoint.broadcast("lobby:auctions", "auction_deleted", payload)
   end
 
   defp dispatch_envelope("bidpulse:lobby", %{"payload" => payload}) when is_map(payload) do
