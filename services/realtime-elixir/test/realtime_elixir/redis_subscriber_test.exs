@@ -1,7 +1,7 @@
 defmodule RealtimeElixir.RedisSubscriberTest do
   use RealtimeElixirWeb.ChannelCase, async: false
 
-  alias RealtimeElixir.Auctions.{AuctionServer, AuctionSupervisor}
+  alias RealtimeElixir.Auctions.{AuctionRegistry, AuctionServer, AuctionSupervisor}
   alias RealtimeElixir.FakeCoreClient
   alias RealtimeElixir.PubSub.RedisSubscriber
 
@@ -123,6 +123,41 @@ defmodule RealtimeElixir.RedisSubscriberTest do
     assert_receive %Phoenix.Socket.Broadcast{
       topic: "users_socket:user-42",
       event: "disconnect"
+    }
+
+    assert {:ok, _pid} = AuctionRegistry.lookup(auction_id)
+
+    deleted_payload = %{
+      "auction_id" => auction_id,
+      "status" => "CANCELLED",
+      "reason" => "retention_expired",
+      "version" => 3
+    }
+
+    assert :ok =
+             RedisSubscriber.route_message(
+               "bidpulse:auction:#{auction_id}",
+               Jason.encode!(%{"event_type" => "auction_deleted", "payload" => deleted_payload})
+             )
+
+    assert_receive %Phoenix.Socket.Broadcast{
+      topic: "auction:" <> ^auction_id,
+      event: "auction_deleted",
+      payload: %{"auction_id" => ^auction_id, "reason" => "retention_expired"}
+    }
+
+    assert :error = AuctionRegistry.lookup(auction_id)
+
+    assert :ok =
+             RedisSubscriber.route_message(
+               "bidpulse:lobby",
+               Jason.encode!(%{"event_type" => "auction_deleted", "payload" => deleted_payload})
+             )
+
+    assert_receive %Phoenix.Socket.Broadcast{
+      topic: "lobby:auctions",
+      event: "auction_deleted",
+      payload: %{"auction_id" => ^auction_id}
     }
   end
 end

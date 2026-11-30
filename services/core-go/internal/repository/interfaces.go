@@ -36,6 +36,7 @@ type BiddingEngine interface {
 	SettleAuctionTx(ctx context.Context, auctionID uuid.UUID, idempotencyKey, traceID string) (domain.SettleAuctionResult, error)
 	NotifyEndingSoonTx(ctx context.Context, auctionID uuid.UUID, secondsRemaining int32, traceID string) (domain.NotifyEndingSoonResult, error)
 	CancelAuctionTx(ctx context.Context, auctionID, actorID uuid.UUID, actorRole, idempotencyKey, requestID, ipAddress string) (domain.Auction, error)
+	PurgeExpiredAuctionsTx(ctx context.Context, olderThan time.Duration, limit int) ([]domain.PurgedAuction, error)
 }
 
 type NotificationRepository interface {

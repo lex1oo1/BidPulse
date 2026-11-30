@@ -117,7 +117,7 @@ func (s *Store) GetAuctionByID(ctx context.Context, auctionID uuid.UUID) (domain
 		       a.ending_soon_notified_at, a.settled_at, a.version, a.created_at, a.updated_at
 		FROM auctions a
 		LEFT JOIN users u ON u.id = a.current_high_bidder_id
-		WHERE a.id = $1`
+		WHERE a.id = $1 AND a.deleted_at IS NULL`
 	var a domain.Auction
 	err := s.Pool.QueryRow(ctx, query, auctionID).Scan(
 		&a.ID, &a.SellerID, &a.Title, &a.Description, &a.Condition, &a.Currency, &a.StartingPriceCents, &a.MinIncrementCents,
@@ -152,7 +152,7 @@ func (s *Store) List(ctx context.Context, statusFilter *domain.AuctionStatus, li
 		       a.ending_soon_notified_at, a.settled_at, a.version, a.created_at, a.updated_at
 		FROM auctions a
 		LEFT JOIN users u ON u.id = a.current_high_bidder_id
-		WHERE ($1::text IS NULL OR a.status = $1)
+		WHERE a.deleted_at IS NULL AND ($1::text IS NULL OR a.status = $1)
 		ORDER BY a.ends_at ASC
 		LIMIT $2`
 	rows, err := s.Pool.Query(ctx, query, statusArg, limit)
@@ -194,6 +194,7 @@ func (s *Store) ListBids(ctx context.Context, auctionID uuid.UUID, limit int) ([
 		SELECT b.id, b.auction_id, b.bidder_id, u.display_name, b.amount_cents, b.idempotency_key,
 		       b.status, b.triggered_extension, b.created_at
 		FROM bids b
+		JOIN auctions a ON a.id = b.auction_id AND a.deleted_at IS NULL
 		JOIN users u ON u.id = b.bidder_id
 		WHERE b.auction_id = $1
 		ORDER BY b.amount_cents DESC, b.created_at ASC

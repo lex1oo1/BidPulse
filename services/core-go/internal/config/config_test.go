@@ -4,6 +4,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/bidpulse/bidpulse/services/core-go/internal/config"
 )
@@ -68,4 +69,32 @@ func TestLoadProductionFailClosed(t *testing.T) {
 			t.Fatal("expected error for missing GRPC_TLS_CERT_FILE in production")
 		}
 	})
+}
+
+func TestAuctionRetentionConfig(t *testing.T) {
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	t.Setenv("APP_ENV", "test")
+
+	cfg, err := config.Load(logger)
+	if err != nil {
+		t.Fatalf("load default config: %v", err)
+	}
+	if cfg.AuctionRetentionTTL != 15*time.Minute || cfg.AuctionCleanupInterval != time.Minute {
+		t.Fatalf("unexpected defaults: ttl=%s interval=%s", cfg.AuctionRetentionTTL, cfg.AuctionCleanupInterval)
+	}
+
+	t.Setenv("AUCTION_RETENTION_TTL", "0s")
+	t.Setenv("AUCTION_CLEANUP_INTERVAL", "30s")
+	cfgDisabled, err := config.Load(logger)
+	if err != nil {
+		t.Fatalf("load zero TTL config: %v", err)
+	}
+	if cfgDisabled.AuctionRetentionTTL != 0 || cfgDisabled.AuctionCleanupInterval != 30*time.Second {
+		t.Fatalf("unexpected custom retention config: ttl=%s interval=%s", cfgDisabled.AuctionRetentionTTL, cfgDisabled.AuctionCleanupInterval)
+	}
+
+	t.Setenv("AUCTION_RETENTION_TTL", "-5m")
+	if _, err := config.Load(logger); err == nil {
+		t.Fatal("expected error for negative AUCTION_RETENTION_TTL")
+	}
 }

@@ -174,6 +174,14 @@ type Auction struct {
 	Version                int64
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
+	DeletedAt              *time.Time
+}
+
+type PurgedAuction struct {
+	ID                  uuid.UUID
+	Version             int64
+	PreviousStatus      AuctionStatus
+	ReleasedEscrowCents int64
 }
 
 type Bid struct {
