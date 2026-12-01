@@ -13,6 +13,8 @@
 **/.next
 **/bin
 **/coverage
-docs
 PROMPTS.md
 *.md
+!docs/
+!docs/**/*.md
+!docs/**/*.svg
